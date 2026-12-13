@@ -3,24 +3,21 @@ package app.gvoicewv.web
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -64,32 +61,7 @@ class SystemWebViewEngine(
         onEvent = { event -> onDownloadEvent(event) },
     )
 
-    private val voiceUiFixesCssText: String by lazy { loadAsset("web/voice_ui_fixes.css") }
-    private val voiceUiFixesJsText: String by lazy { loadAsset("web/voice_ui_fixes.js") }
-    private val voiceUiFixesBaseScript: String by lazy {
-        buildStyleAndScriptInjector(
-            styleElementId = VoiceWebScripts.UI_FIXES_STYLE_ELEMENT_ID,
-            css = voiceUiFixesCssText,
-            js = voiceUiFixesJsText,
-        )
-    }
-    private val notificationPolyfillJsText: String by lazy { loadAsset("web/notification_polyfill.js") }
-    private val blobDownloadHelperJsText: String by lazy { loadAsset("web/blob_download_helper.js") }
-    private val callLifecycleBridgeJsText: String by lazy { loadAsset("web/call_lifecycle_bridge.js") }
-    private val mobileCssText: String by lazy { loadAsset("web/mobile_layout.css") }
-    private val mobileJsText: String by lazy { loadAsset("web/mobile_layout.js") }
-    private val mobileInjectionScript: String by lazy {
-        buildStyleAndScriptInjector(
-            styleElementId = VoiceWebScripts.MOBILE_STYLE_ELEMENT_ID,
-            css = mobileCssText,
-            js = mobileJsText,
-        )
-    }
-    private var voiceUiFixesScriptHandler: ScriptHandler? = null
-    private var notificationPolyfillScriptHandler: ScriptHandler? = null
-    private var blobDownloadScriptHandler: ScriptHandler? = null
-    private var callLifecycleScriptHandler: ScriptHandler? = null
-    private var mobileCssScriptHandler: ScriptHandler? = null
+    private val scripts = VoiceScriptController(appContext)
     private val pendingPermissionRequests = mutableMapOf<String, JavaScriptReplyProxy>()
     private val audioPermissionGate = WebAudioPermissionGate(
         recordAudioGranted = { micPermissionGranted() },
@@ -105,10 +77,7 @@ class SystemWebViewEngine(
 
     private val downloadRouter by lazy {
         WebViewDownloadRouter(
-            isVoiceActive = {
-                OriginPolicy.classify(webView.url ?: _state.value.currentUrl) ==
-                    OriginPolicy.Destination.VOICE_APP
-            },
+            isVoiceActive = ::isOnVoiceOrigin,
             exportBlob = { url, suggestedName, mimeType ->
                 webView.evaluateJavascript(buildBlobExportJs(url, suggestedName, mimeType), null)
             },
@@ -170,14 +139,26 @@ class SystemWebViewEngine(
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
                 WebSettingsCompat.setSafeBrowsingEnabled(settings, true)
             }
-            applyWebSettingsDarkConfig(settings, currentEffectiveDark)
+            scripts.applyDarkSettings(settings, currentEffectiveDark)
 
             webViewClient = GVoiceWebViewClient(
                 updateState = { transform -> _state.update(transform) },
                 openExternalBrowser = externalIntents::openInExternalBrowser,
                 dispatchSystemIntent = externalIntents::dispatchSystemScheme,
                 flushCookies = ::flushCookies,
-                onVoicePageFinished = ::ensureOriginScriptsApplied,
+                onVoicePageFinished = { targetView ->
+                    if (!isDestroyed) {
+                        scripts.reapplyOnVoicePageFinished(
+                            webView = targetView,
+                            themeMode = currentThemeMode,
+                            effectiveDark = currentEffectiveDark,
+                            layoutMode = currentLayoutMode,
+                            notifPerm = NotificationHelper.jsPermissionState(appContext),
+                            micPerm = micPermissionJsState(),
+                            isAppForeground = isAppForeground,
+                        )
+                    }
+                },
             )
             webChromeClient = GVoiceChromeClient(
                 updateState = { transform -> _state.update(transform) },
@@ -195,43 +176,17 @@ class SystemWebViewEngine(
             }
         }
 
-        registerOrUpdateVoiceUiFixesHandler(view)
-        registerOrUpdateNotificationPolyfillHandler(view)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            blobDownloadScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-                view,
-                blobDownloadHelperJsText,
-                setOf(OriginPolicy.VOICE_ORIGIN),
-            )
-            callLifecycleScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-                view,
-                callLifecycleBridgeJsText,
-                setOf(OriginPolicy.VOICE_ORIGIN),
-            )
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(
-                view,
-                JS_BRIDGE_NAME,
-                setOf(OriginPolicy.VOICE_ORIGIN),
-            ) { _, message, sourceOrigin, isMainFrame, replyProxy ->
-                onBridgePostMessage(message, sourceOrigin, isMainFrame, replyProxy)
-            }
-            WebViewCompat.addWebMessageListener(
-                view,
-                JS_DOWNLOAD_BRIDGE_NAME,
-                setOf(OriginPolicy.VOICE_ORIGIN),
-            ) { _, message, sourceOrigin, isMainFrame, _ ->
-                onDownloadBridgePostMessage(message, sourceOrigin, isMainFrame)
-            }
-            WebViewCompat.addWebMessageListener(
-                view,
-                JS_CALL_BRIDGE_NAME,
-                setOf(OriginPolicy.VOICE_ORIGIN),
-            ) { _, message, sourceOrigin, isMainFrame, _ ->
-                onCallBridgePostMessage(message, sourceOrigin, isMainFrame)
-            }
-        }
+        scripts.installInitial(
+            webView = view,
+            themeMode = currentThemeMode,
+            effectiveDark = currentEffectiveDark,
+            notifPerm = NotificationHelper.jsPermissionState(appContext),
+            micPerm = micPermissionJsState(),
+            isAppForeground = isAppForeground,
+        )
+        registerVoiceBridge(view, JS_BRIDGE_NAME, ::onBridgePostMessage)
+        registerVoiceBridge(view, JS_DOWNLOAD_BRIDGE_NAME) { payload, _ -> onDownloadBridgePostMessage(payload) }
+        registerVoiceBridge(view, JS_CALL_BRIDGE_NAME) { payload, _ -> onCallBridgePostMessage(payload) }
 
         bindProfile(view)
         cookieManager().apply {
@@ -276,26 +231,10 @@ class SystemWebViewEngine(
         currentLayoutMode = mode
 
         when (mode) {
-            LayoutMode.MOBILE_OPTIMIZED -> {
-                if (mobileCssScriptHandler == null &&
-                    WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-                ) {
-                    mobileCssScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-                        webView,
-                        mobileInjectionScript,
-                        setOf(OriginPolicy.VOICE_ORIGIN),
-                    )
-                }
-                if (OriginPolicy.classify(_state.value.currentUrl) == OriginPolicy.Destination.VOICE_APP) {
-                    webView.evaluateJavascript(mobileInjectionScript, null)
-                }
-            }
+            LayoutMode.MOBILE_OPTIMIZED -> scripts.enableMobileLayout(webView, applyToLivePage = isOnVoiceOrigin())
 
             LayoutMode.DESKTOP_WIDE -> {
-                removeMobileScriptHandler()
-                if (OriginPolicy.classify(_state.value.currentUrl) == OriginPolicy.Destination.VOICE_APP) {
-                    webView.evaluateJavascript("window.__gvoiceWvDisableMobile?.();", null)
-                }
+                scripts.disableMobileLayout(webView, applyToLivePage = isOnVoiceOrigin())
                 if (previousMode != null) {
                     reload()
                 }
@@ -310,16 +249,12 @@ class SystemWebViewEngine(
         currentEffectiveDark = effectiveDark
 
         webView.setBackgroundColor(if (effectiveDark) VoiceWebScripts.DARK_WEBVIEW_BG_COLOR else Color.WHITE)
-        applyWebSettingsDarkConfig(webView.settings, effectiveDark)
+        scripts.applyDarkSettings(webView.settings, effectiveDark)
 
         if (changed) {
-            registerOrUpdateVoiceUiFixesHandler(webView)
+            scripts.updateTheme(webView, themeMode, effectiveDark)
         }
-
-        val activeUrl = webView.url ?: _state.value.currentUrl
-        if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
-            webView.evaluateJavascript(VoiceWebScripts.buildThemeApplyJsCall(themeMode, effectiveDark), null)
-        }
+        evaluateOnVoice(VoiceWebScripts.buildThemeApplyJsCall(themeMode, effectiveDark))
     }
 
     override fun dismissAuthBlockedBanner() {
@@ -413,17 +348,11 @@ class SystemWebViewEngine(
         backgroundWindow.detach(webView)
     }
 
-    var alpha: Float
-        get() = webView.alpha
-        set(value) { webView.alpha = value }
-
     fun detachWebViewFromHost() {
         if (webView.parent === hostView) {
             hostView.removeView(webView)
         }
     }
-
-    fun canUseBackgroundWindow(): Boolean = backgroundWindow.canHost()
 
     override fun destroy() {
         if (isDestroyed) return
@@ -433,15 +362,7 @@ class SystemWebViewEngine(
         CallSessionCoordinator.onIncomingCallEnded(appContext, accountId)
         CallSessionCoordinator.onCallEnded(appContext, accountId)
         mediaDownloadManager.close()
-        removeMobileScriptHandler()
-        removeScriptHandler(voiceUiFixesScriptHandler)
-        voiceUiFixesScriptHandler = null
-        removeScriptHandler(notificationPolyfillScriptHandler)
-        notificationPolyfillScriptHandler = null
-        removeScriptHandler(blobDownloadScriptHandler)
-        blobDownloadScriptHandler = null
-        removeScriptHandler(callLifecycleScriptHandler)
-        callLifecycleScriptHandler = null
+        scripts.clear()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.removeWebMessageListener(webView, JS_BRIDGE_NAME)
             WebViewCompat.removeWebMessageListener(webView, JS_DOWNLOAD_BRIDGE_NAME)
@@ -478,17 +399,11 @@ class SystemWebViewEngine(
     }
 
     private fun evaluateVoiceBooleanJs(expression: String, onResult: (Boolean) -> Unit) {
-        if (isDestroyed) {
-            onResult(false)
-            return
-        }
-        val activeUrl = webView.url ?: _state.value.currentUrl
-        if (OriginPolicy.classify(activeUrl) != OriginPolicy.Destination.VOICE_APP) {
-            onResult(false)
-            return
-        }
-        webView.evaluateJavascript(expression) { result ->
+        val dispatched = evaluateOnVoice(expression) { result ->
             onResult(result == "true")
+        }
+        if (!dispatched) {
+            onResult(false)
         }
     }
 
@@ -500,20 +415,14 @@ class SystemWebViewEngine(
     fun setAppForeground(isForeground: Boolean) {
         if (isDestroyed) return
         isAppForeground = isForeground
-        registerOrUpdateNotificationPolyfillHandler(webView)
-        val activeUrl = webView.url ?: _state.value.currentUrl
-        if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
-            webView.evaluateJavascript(
-                "window.__gvoiceWvSetAppForeground?.($isForeground);",
-                null,
-            )
-        }
+        updateNotificationPolyfillScript()
+        evaluateOnVoice("window.__gvoiceWvSetAppForeground?.($isForeground);")
     }
 
     fun syncNotificationPermission() {
         if (isDestroyed) return
         val permState = NotificationHelper.jsPermissionState(appContext)
-        registerOrUpdateNotificationPolyfillHandler(webView)
+        updateNotificationPolyfillScript()
         if (pendingPermissionRequests.isNotEmpty()) {
             val pending = pendingPermissionRequests.toMap()
             pendingPermissionRequests.clear()
@@ -521,13 +430,7 @@ class SystemWebViewEngine(
                 replyPermission(proxy, reqId, permState)
             }
         }
-        val activeUrl = webView.url ?: _state.value.currentUrl
-        if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
-            webView.evaluateJavascript(
-                "window.__gvoiceWvSetNotificationPermission?.(\"$permState\");",
-                null,
-            )
-        }
+        evaluateOnVoice("window.__gvoiceWvSetNotificationPermission?.(\"$permState\");")
     }
 
     /**
@@ -538,91 +441,64 @@ class SystemWebViewEngine(
     fun syncMicrophonePermission() {
         if (isDestroyed) return
         val micState = micPermissionJsState()
-        registerOrUpdateNotificationPolyfillHandler(webView)
-        val activeUrl = webView.url ?: _state.value.currentUrl
-        if (OriginPolicy.classify(activeUrl) == OriginPolicy.Destination.VOICE_APP) {
-            webView.evaluateJavascript(
-                "window.__gvoiceWvSetMicrophonePermission?.(\"$micState\");",
-                null,
-            )
-        }
+        updateNotificationPolyfillScript()
+        evaluateOnVoice("window.__gvoiceWvSetMicrophonePermission?.(\"$micState\");")
     }
 
     fun handleNotificationOpen(notifKey: String?, categoryName: String?) {
         if (isDestroyed) return
         val fallbackUrl = NotificationBridgeParser.fallbackUrlFor(categoryName)
-        val activeUrl = webView.url ?: _state.value.currentUrl
-        if (notifKey.isNullOrBlank() || OriginPolicy.classify(activeUrl) != OriginPolicy.Destination.VOICE_APP) {
+        if (notifKey.isNullOrBlank()) {
             loadUrl(fallbackUrl)
             return
         }
         val escapedKey = JSONObject.quote(notifKey)
-        webView.evaluateJavascript("window.__gvoiceWvDispatchNotificationClick?.($escapedKey)") { result ->
+        val dispatched = evaluateOnVoice("window.__gvoiceWvDispatchNotificationClick?.($escapedKey)") { result ->
             if (result != "true") {
                 loadUrl(fallbackUrl)
             }
         }
-    }
-
-    private fun applyWebSettingsDarkConfig(settings: WebSettings, isDark: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, isDark)
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
-                WebSettingsCompat.setForceDarkStrategy(
-                    settings,
-                    WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY,
-                )
-            }
-            @Suppress("DEPRECATION")
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
-                WebSettingsCompat.setForceDark(
-                    settings,
-                    if (isDark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF,
-                )
-            }
+        if (!dispatched) {
+            loadUrl(fallbackUrl)
         }
     }
 
-    private fun registerOrUpdateVoiceUiFixesHandler(targetView: WebView) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        removeScriptHandler(voiceUiFixesScriptHandler)
-        voiceUiFixesScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-            targetView,
-            buildVoiceUiFixesScript(currentThemeMode, currentEffectiveDark),
-            setOf(OriginPolicy.VOICE_ORIGIN),
+    private fun isOnVoiceOrigin(): Boolean =
+        OriginPolicy.classify(webView.url ?: _state.value.currentUrl) == OriginPolicy.Destination.VOICE_APP
+
+    private fun evaluateOnVoice(script: String, callback: ((String?) -> Unit)? = null): Boolean {
+        if (isDestroyed || !isOnVoiceOrigin()) return false
+        webView.evaluateJavascript(script, callback)
+        return true
+    }
+
+    private fun updateNotificationPolyfillScript() {
+        scripts.updateNotificationPolyfill(
+            webView = webView,
+            notifPerm = NotificationHelper.jsPermissionState(appContext),
+            micPerm = micPermissionJsState(),
+            isAppForeground = isAppForeground,
         )
     }
 
-    private fun ensureOriginScriptsApplied(targetView: WebView) {
-        if (isDestroyed) return
-        // Clear the one-time init guard so the polyfill fully re-installs on every Voice page
-        // load, including account switches where the SPA reloads without a new document context
-        // but Google Voice's code may have replaced window.Notification with its own stub.
-        targetView.evaluateJavascript("window.__gvoiceWvNotifPolyfillInit = false;", null)
-        targetView.evaluateJavascript(buildNotificationPolyfillScript(), null)
-        targetView.evaluateJavascript(blobDownloadHelperJsText, null)
-        targetView.evaluateJavascript(callLifecycleBridgeJsText, null)
-        targetView.evaluateJavascript(
-            buildVoiceUiFixesScript(currentThemeMode, currentEffectiveDark),
-            null,
-        )
-        if (currentLayoutMode == LayoutMode.MOBILE_OPTIMIZED) {
-            targetView.evaluateJavascript(mobileInjectionScript, null)
+    private fun registerVoiceBridge(
+        view: WebView,
+        name: String,
+        onPayload: (String, JavaScriptReplyProxy) -> Unit,
+    ) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        WebViewCompat.addWebMessageListener(
+            view,
+            name,
+            setOf(OriginPolicy.VOICE_ORIGIN),
+        ) { _, message, sourceOrigin, isMainFrame, replyProxy ->
+            if (isDestroyed || !isMainFrame) return@addWebMessageListener
+            if (OriginPolicy.classify(sourceOrigin.toString()) != OriginPolicy.Destination.VOICE_APP) {
+                return@addWebMessageListener
+            }
+            val payload = message.data ?: return@addWebMessageListener
+            onPayload(payload, replyProxy)
         }
-    }
-
-    private fun registerOrUpdateNotificationPolyfillHandler(targetView: WebView) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        removeScriptHandler(notificationPolyfillScriptHandler)
-        notificationPolyfillScriptHandler = WebViewCompat.addDocumentStartJavaScript(
-            targetView,
-            buildNotificationPolyfillScript(),
-            setOf(OriginPolicy.VOICE_ORIGIN),
-        )
     }
 
     private fun micPermissionGranted(): Boolean =
@@ -632,24 +508,10 @@ class SystemWebViewEngine(
     private fun micPermissionJsState(): String =
         if (micPermissionGranted()) "granted" else "prompt"
 
-    private fun buildNotificationPolyfillScript(): String {
-        val permLiteral = "\"${NotificationHelper.jsPermissionState(appContext)}\""
-        val micPermLiteral = "\"${micPermissionJsState()}\""
-        return "window.__gvoiceWvNotifPerm = $permLiteral;\n" +
-            "window.__gvoiceWvMicPerm = $micPermLiteral;\n" +
-            "window.__gvoiceWvAppForeground = $isAppForeground;\n" +
-            notificationPolyfillJsText
-    }
-
     private fun onBridgePostMessage(
-        message: WebMessageCompat,
-        sourceOrigin: Uri,
-        isMainFrame: Boolean,
+        payload: String,
         replyProxy: JavaScriptReplyProxy,
     ) {
-        if (isDestroyed || !isMainFrame) return
-        if (OriginPolicy.classify(sourceOrigin.toString()) != OriginPolicy.Destination.VOICE_APP) return
-        val payload = message.data ?: return
         val action = NotificationBridgeParser.parse(payload) ?: return
 
         when (action) {
@@ -681,26 +543,12 @@ class SystemWebViewEngine(
         }
     }
 
-    private fun onDownloadBridgePostMessage(
-        message: WebMessageCompat,
-        sourceOrigin: Uri,
-        isMainFrame: Boolean,
-    ) {
-        if (isDestroyed || !isMainFrame) return
-        if (OriginPolicy.classify(sourceOrigin.toString()) != OriginPolicy.Destination.VOICE_APP) return
-        val payload = message.data ?: return
+    private fun onDownloadBridgePostMessage(payload: String) {
         val action = DownloadBridgeParser.parse(payload) ?: return
         mediaDownloadManager.handleBridgeAction(action)
     }
 
-    private fun onCallBridgePostMessage(
-        message: WebMessageCompat,
-        sourceOrigin: Uri,
-        isMainFrame: Boolean,
-    ) {
-        if (isDestroyed || !isMainFrame) return
-        if (OriginPolicy.classify(sourceOrigin.toString()) != OriginPolicy.Destination.VOICE_APP) return
-        val payload = message.data ?: return
+    private fun onCallBridgePostMessage(payload: String) {
         when (val action = CallBridgeParser.parse(payload)) {
             CallBridgeAction.CallStarted -> CallSessionCoordinator.onCallStarted(appContext, accountId, accountLabel)
             CallBridgeAction.CallEnded -> CallSessionCoordinator.onCallEnded(appContext, accountId)
@@ -758,31 +606,6 @@ class SystemWebViewEngine(
             .toString()
         runCatching { replyProxy.postMessage(payload) }
     }
-
-    private fun buildVoiceUiFixesScript(themeMode: ThemeMode, effectiveDark: Boolean): String {
-        val modeLiteral = "\"${VoiceWebScripts.toJsThemeMode(themeMode)}\""
-        return "window.__gvoiceWvDesiredTheme = { mode: $modeLiteral, dark: $effectiveDark };\n$voiceUiFixesBaseScript"
-    }
-
-    private fun removeMobileScriptHandler() {
-        removeScriptHandler(mobileCssScriptHandler)
-        mobileCssScriptHandler = null
-    }
-
-    private fun removeScriptHandler(handler: ScriptHandler?) {
-        if (handler != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            handler.remove()
-        }
-    }
-
-    private fun loadAsset(assetPath: String): String =
-        VoiceWebScripts.loadAssetText(appContext, assetPath)
-
-    private fun buildStyleAndScriptInjector(
-        styleElementId: String,
-        css: String,
-        js: String,
-    ): String = VoiceWebScripts.buildStyleAndScriptInjector(styleElementId, css, js)
 
     companion object {
         private const val JS_BRIDGE_NAME = "GVoiceNativeBridge"

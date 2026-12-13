@@ -1,6 +1,5 @@
 package app.gvoicewv.web
 
-import android.app.Activity
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.net.Uri
@@ -59,10 +58,9 @@ internal class AccountSessionManager(private val appContext: Context) {
 
     fun activeEngine(): SystemWebViewEngine = engines.getValue(activeId)
 
-    /** Returns an already-created engine for [accountId], or `null` if it was never loaded. */
-    fun engineIfPresent(accountId: String): SystemWebViewEngine? = engines[accountId]
-
-    fun activeHostView(): android.widget.FrameLayout = activeEngine().hostView
+    /** Returns the loaded engine for [accountId], or the active engine when [accountId] is null. */
+    fun existingEngine(accountId: String?): SystemWebViewEngine? =
+        if (accountId != null) engines[accountId] else engines[activeId]
 
     /** Switches the active account, creating and loading its engine on first use. */
     fun switchTo(accountId: String): SystemWebViewEngine {
@@ -81,7 +79,6 @@ internal class AccountSessionManager(private val appContext: Context) {
             }
         }
         engine.moveWebViewToHost()
-        engine.alpha = 1f
         engine.setAppForeground(true)
         loadIfBlank(engine)
         return engine
@@ -117,9 +114,6 @@ internal class AccountSessionManager(private val appContext: Context) {
         activeEngine().moveWebViewToHost()
     }
 
-    fun moveActiveToBackgroundWindow(): Boolean =
-        activeEngine().moveWebViewToBackgroundWindow()
-
     /** Moves every loaded engine into a background overlay window (used when the app is backgrounded). */
     fun moveAllToBackgroundWindow(): Boolean {
         var ok = true
@@ -152,8 +146,6 @@ internal class AccountSessionManager(private val appContext: Context) {
         }
     }
 
-    fun canUseBackgroundWindow(): Boolean = activeEngine().canUseBackgroundWindow()
-
     /**
      * Detaches the Activity. When [keepAliveInBackground] is set, every account session is moved
      * into its own background overlay window so all accounts keep syncing; otherwise all engines
@@ -181,12 +173,6 @@ internal class AccountSessionManager(private val appContext: Context) {
         for (engine in engines.values) {
             engine.detachWebViewFromBackgroundWindow()
         }
-        if (activity == null) {
-            destroyAll()
-        }
-    }
-
-    fun releaseIfDetached() {
         if (activity == null) {
             destroyAll()
         }

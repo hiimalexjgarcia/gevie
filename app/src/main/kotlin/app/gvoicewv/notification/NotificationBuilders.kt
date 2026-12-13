@@ -42,44 +42,31 @@ internal object NotificationBuilders {
             .setImportant(true)
             .build()
 
-        val fullScreenIntent = Intent(context, MainActivity::class.java).apply {
-            action = NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
-            )
-        }
-        val fullScreenPendingIntent = PendingIntent.getActivity(
+        val fullScreenPendingIntent = activityPendingIntent(
             context,
             NotificationHelper.INCOMING_CALL_NOTIFICATION_ID,
-            fullScreenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            mainActivityIntent(
+                context,
+                action = NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN,
+                newTask = true,
+            ),
         )
-
-        val answerIntent = Intent(context, MainActivity::class.java).apply {
-            action = NotificationHelper.ACTION_ANSWER_INCOMING_CALL
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
-            )
-        }
-        val answerPendingIntent = PendingIntent.getActivity(
+        val answerPendingIntent = activityPendingIntent(
             context,
             NotificationHelper.INCOMING_CALL_NOTIFICATION_ID + 1,
-            answerIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            mainActivityIntent(
+                context,
+                action = NotificationHelper.ACTION_ANSWER_INCOMING_CALL,
+                newTask = true,
+            ),
         )
-
         val declineIntent = Intent(context, IncomingCallActionReceiver::class.java).apply {
             action = NotificationHelper.ACTION_DECLINE_INCOMING_CALL
         }
-        val declinePendingIntent = PendingIntent.getBroadcast(
+        val declinePendingIntent = broadcastPendingIntent(
             context,
             NotificationHelper.INCOMING_CALL_NOTIFICATION_ID + 2,
             declineIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val builder = NotificationCompat.Builder(context, NotificationChannels.CHANNEL_INCOMING_CALL)
@@ -103,10 +90,7 @@ internal object NotificationBuilders {
                 ),
             )
 
-        val cleanLabel = accountLabel?.trim().orEmpty()
-        if (cleanLabel.isNotEmpty()) {
-            builder.setSubText(cleanLabel).setGroup(NotificationHelper.NOTIFICATION_GROUP_PREFIX + cleanLabel)
-        }
+        NotificationHelper.applyAccountGroup(builder, accountLabel)
 
         return builder
             .build()
@@ -118,24 +102,18 @@ internal object NotificationBuilders {
     fun buildKeepAliveNotification(context: Context): Notification {
         NotificationHelper.ensureChannels(context)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val contentIntent = PendingIntent.getActivity(
+        val contentIntent = activityPendingIntent(
             context,
             NotificationHelper.KEEP_ALIVE_NOTIFICATION_ID,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            mainActivityIntent(context),
         )
-
         val stopIntent = Intent(context, KeepAliveService::class.java).apply {
             action = KeepAliveService.ACTION_STOP_KEEP_ALIVE
         }
-        val stopPendingIntent = PendingIntent.getService(
+        val stopPendingIntent = servicePendingIntent(
             context,
             NotificationHelper.KEEP_ALIVE_NOTIFICATION_ID + 1,
             stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         return NotificationCompat.Builder(context, NotificationChannels.CHANNEL_KEEP_ALIVE)
@@ -155,34 +133,26 @@ internal object NotificationBuilders {
     fun buildActiveCallNotification(context: Context, callState: CallUiState): Notification {
         NotificationHelper.ensureChannels(context)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val contentIntent = PendingIntent.getActivity(
+        val contentIntent = activityPendingIntent(
             context,
             NotificationHelper.ACTIVE_CALL_NOTIFICATION_ID,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            mainActivityIntent(context),
         )
-
         val toggleSpeakerIntent = Intent(context, CallForegroundService::class.java).apply {
             action = CallForegroundService.ACTION_TOGGLE_SPEAKER
         }
-        val toggleSpeakerPendingIntent = PendingIntent.getService(
+        val toggleSpeakerPendingIntent = servicePendingIntent(
             context,
             NotificationHelper.ACTIVE_CALL_NOTIFICATION_ID + 1,
             toggleSpeakerIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-
         val endCallIntent = Intent(context, CallForegroundService::class.java).apply {
             action = CallForegroundService.ACTION_END_CALL
         }
-        val endCallPendingIntent = PendingIntent.getService(
+        val endCallPendingIntent = servicePendingIntent(
             context,
             NotificationHelper.ACTIVE_CALL_NOTIFICATION_ID + 2,
             endCallIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val routeRes = when (callState.activeRoute) {
@@ -227,4 +197,39 @@ internal object NotificationBuilders {
 
         return builder.build()
     }
+
+    private fun mainActivityIntent(
+        context: Context,
+        action: String? = null,
+        newTask: Boolean = false,
+    ): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            if (action != null) this.action = action
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    private fun activityPendingIntent(context: Context, requestCode: Int, intent: Intent): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun servicePendingIntent(context: Context, requestCode: Int, intent: Intent): PendingIntent =
+        PendingIntent.getService(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun broadcastPendingIntent(context: Context, requestCode: Int, intent: Intent): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 }
