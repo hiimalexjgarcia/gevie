@@ -3,10 +3,13 @@ package app.gvoicewv.ui
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +17,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.gvoicewv.account.Account
 import app.gvoicewv.call.CallAudioRoute
@@ -24,6 +30,7 @@ import app.gvoicewv.data.WrapperSettings
 import app.gvoicewv.web.OriginPolicy
 import app.gvoicewv.web.WebEngineUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +54,7 @@ class GVoiceAppScreenTest {
         onSelectLayoutMode: (LayoutMode) -> Unit = {},
         onSelectThemeMode: (ThemeMode) -> Unit = {},
         onToggleBackgroundNotifications: (Boolean) -> Unit = {},
+        onOptionsButtonOffsetChanged: (Float) -> Unit = {},
         onRequestNotificationPermission: () -> Unit = {},
         onOpenBatterySettings: () -> Unit = {},
         onQuickNavigate: (String) -> Unit = {},
@@ -72,6 +80,7 @@ class GVoiceAppScreenTest {
                     onSelectLayoutMode = onSelectLayoutMode,
                     onSelectThemeMode = onSelectThemeMode,
                     onToggleBackgroundNotifications = onToggleBackgroundNotifications,
+                    onOptionsButtonOffsetChanged = onOptionsButtonOffsetChanged,
                     onRequestNotificationPermission = onRequestNotificationPermission,
                     onOpenBatterySettings = onOpenBatterySettings,
                     onQuickNavigate = onQuickNavigate,
@@ -355,5 +364,122 @@ class GVoiceAppScreenTest {
         assertEquals(Account.DEFAULT_ID, activeAccountId)
         composeRule.onAllNodes(hasText("Notifications on · Active")).assertCountEquals(1)
         composeRule.onNodeWithText("Notifications on").assertIsDisplayed()
+    }
+
+    @Test
+    fun draggingOptionsButtonReportsOffsetAndPersistsAcrossAccountSwitch() {
+        val accounts = listOf(
+            Account.DEFAULT_ACCOUNT,
+            Account(id = "a2", label = "Account 2", profileName = Account.profileNameFor("a2")),
+        )
+        var settings by mutableStateOf(WrapperSettings())
+        var activeAccountId by mutableStateOf(Account.DEFAULT_ID)
+        val reportedOffsets = mutableListOf<Float>()
+
+        composeRule.setContent {
+            GVoiceTheme {
+                key(activeAccountId) {
+                    GVoiceAppScreen(
+                        uiState = WebEngineUiState(isLoading = false),
+                        isOnline = true,
+                        settings = settings,
+                        accounts = accounts,
+                        activeAccountId = activeAccountId,
+                        onSelectAccount = { activeAccountId = it },
+                        notificationsAllowed = true,
+                        ignoringBatteryOptimizations = true,
+                        snackbarHostState = SnackbarHostState(),
+                        onSelectLayoutMode = {},
+                        onSelectThemeMode = {},
+                        onToggleBackgroundNotifications = {},
+                        onOptionsButtonOffsetChanged = { offsetDp ->
+                            reportedOffsets.add(offsetDp)
+                            settings = settings.copy(optionsButtonOffsetDp = offsetDp)
+                        },
+                        onRequestNotificationPermission = {},
+                        onOpenBatterySettings = {},
+                        onQuickNavigate = {},
+                        onReload = {},
+                        onOpenExternalBrowser = {},
+                        onDismissAuthBanner = {},
+                        webContent = { Text("WebView Placeholder") },
+                    )
+                }
+            }
+        }
+
+        val initialBounds = composeRule
+            .onNodeWithContentDescription("Open GVoice WV options")
+            .getBoundsInRoot()
+
+        composeRule.onNodeWithContentDescription("Open GVoice WV options").performTouchInput {
+            swipe(
+                start = center,
+                end = Offset(center.x, center.y + 120.dp.toPx()),
+                durationMillis = 200L,
+            )
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(reportedOffsets.isNotEmpty())
+        val persistedOffsetDp = reportedOffsets.last()
+        assertTrue(persistedOffsetDp > WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP)
+
+        val draggedBounds = composeRule
+            .onNodeWithContentDescription("Open GVoice WV options")
+            .getBoundsInRoot()
+        assertTrue(draggedBounds.top > initialBounds.top)
+
+        activeAccountId = "a2"
+        composeRule.waitForIdle()
+
+        val afterSwitchBounds = composeRule
+            .onNodeWithContentDescription("Open GVoice WV options")
+            .getBoundsInRoot()
+        assertEquals(draggedBounds.top.value, afterSwitchBounds.top.value, 0.5f)
+    }
+
+    @Test
+    fun updatingPersistedOffsetRepositionsOptionsButton() {
+        var settings by mutableStateOf(WrapperSettings())
+
+        composeRule.setContent {
+            GVoiceTheme {
+                GVoiceAppScreen(
+                    uiState = WebEngineUiState(isLoading = false),
+                    isOnline = true,
+                    settings = settings,
+                    notificationsAllowed = true,
+                    ignoringBatteryOptimizations = true,
+                    snackbarHostState = SnackbarHostState(),
+                    onSelectLayoutMode = {},
+                    onSelectThemeMode = {},
+                    onToggleBackgroundNotifications = {},
+                    onRequestNotificationPermission = {},
+                    onOpenBatterySettings = {},
+                    onQuickNavigate = {},
+                    onReload = {},
+                    onOpenExternalBrowser = {},
+                    onDismissAuthBanner = {},
+                    webContent = { Text("WebView Placeholder") },
+                )
+            }
+        }
+
+        val defaultTop = composeRule
+            .onNodeWithContentDescription("Open GVoice WV options")
+            .getBoundsInRoot()
+            .top
+
+        settings = settings.copy(optionsButtonOffsetDp = 200f)
+        composeRule.waitForIdle()
+
+        val updatedTop = composeRule
+            .onNodeWithContentDescription("Open GVoice WV options")
+            .getBoundsInRoot()
+            .top
+
+        assertTrue(updatedTop > defaultTop)
+        assertEquals(200f, updatedTop.value, 1f)
     }
 }
