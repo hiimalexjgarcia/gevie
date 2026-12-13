@@ -76,34 +76,26 @@ class CallAudioRouter(
     }
 
     fun selectRoute(route: CallAudioRoute) {
-        val snapshot: CallUiState
-        synchronized(lock) {
-            val current = _state.value
-            if (!current.isCallActive) return
-            val available = queryAvailableRoutes(audioManager)
-            val targetRoute = if (route in available) {
-                route
-            } else {
-                CallAudioRoutePolicy.selectDefaultRoute(available)
-            }
-            applyRouteToPlatform(audioManager, targetRoute)
-            snapshot = current.copy(
-                activeRoute = targetRoute,
-                availableRoutes = available,
-            )
-            _state.value = snapshot
-            proximityWakeLockController.sync(snapshot)
+        updateActiveRoute { _, available ->
+            if (route in available) route else CallAudioRoutePolicy.selectDefaultRoute(available)
         }
-        onRouteChangedWhileActive(snapshot)
     }
 
     fun toggleSpeaker() {
+        updateActiveRoute { current, available ->
+            CallAudioRoutePolicy.nextToggleRoute(current.activeRoute, available)
+        }
+    }
+
+    private inline fun updateActiveRoute(
+        chooseRoute: (CallUiState, Set<CallAudioRoute>) -> CallAudioRoute,
+    ) {
         val snapshot: CallUiState
         synchronized(lock) {
             val current = _state.value
             if (!current.isCallActive) return
             val available = queryAvailableRoutes(audioManager)
-            val targetRoute = CallAudioRoutePolicy.nextToggleRoute(current.activeRoute, available)
+            val targetRoute = chooseRoute(current, available)
             applyRouteToPlatform(audioManager, targetRoute)
             snapshot = current.copy(
                 activeRoute = targetRoute,
@@ -290,10 +282,7 @@ class CallAudioRouter(
     private fun applyLegacyRoute(am: AudioManager, route: CallAudioRoute) {
         when (route) {
             CallAudioRoute.SPEAKER -> {
-                if (am.isBluetoothScoOn) {
-                    runCatching { am.stopBluetoothSco() }
-                }
-                am.isBluetoothScoOn = false
+                stopBluetoothScoIfOn(am)
                 am.isSpeakerphoneOn = true
             }
 
@@ -305,10 +294,7 @@ class CallAudioRouter(
 
             CallAudioRoute.WIRED_HEADSET,
             CallAudioRoute.EARPIECE -> {
-                if (am.isBluetoothScoOn) {
-                    runCatching { am.stopBluetoothSco() }
-                }
-                am.isBluetoothScoOn = false
+                stopBluetoothScoIfOn(am)
                 am.isSpeakerphoneOn = false
             }
         }
@@ -324,11 +310,16 @@ class CallAudioRouter(
 
     @Suppress("DEPRECATION")
     private fun clearLegacyRoute(am: AudioManager) {
+        stopBluetoothScoIfOn(am)
+        am.isSpeakerphoneOn = false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stopBluetoothScoIfOn(am: AudioManager) {
         if (am.isBluetoothScoOn) {
             runCatching { am.stopBluetoothSco() }
         }
         am.isBluetoothScoOn = false
-        am.isSpeakerphoneOn = false
     }
 
     @RequiresApi(Build.VERSION_CODES.S)

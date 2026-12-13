@@ -5,8 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
-import androidx.core.net.toUri
+import app.gvoicewv.web.ExternalIntentDispatcher
 import app.gvoicewv.web.OriginPolicy
 
 /**
@@ -33,17 +32,6 @@ internal object ShareIntents {
 
     fun openExternalUrl(context: Context, rawUrl: String) {
         val target = rawUrl.ifBlank { OriginPolicy.VOICE_HOME_URL }
-        val uri = target.toUri()
-        val launchedCustomTab = runCatching {
-            CustomTabsIntent.Builder()
-                .setShowTitle(true)
-                .build()
-                .launchUrl(context, uri)
-        }.isSuccess
-        if (!launchedCustomTab) {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-            }
-        }
+        ExternalIntentDispatcher(context).openInExternalBrowser(target)
     }
 }

@@ -1,20 +1,16 @@
 package app.gvoicewv
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.webkit.ValueCallback
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -47,10 +43,8 @@ import app.gvoicewv.notification.KeepAliveService
 import app.gvoicewv.notification.NotificationHelper
 import app.gvoicewv.ui.GVoiceAppScreen
 import app.gvoicewv.ui.GVoiceTheme
-import app.gvoicewv.web.FileChooserSpec
 import app.gvoicewv.web.OriginPolicy
 import app.gvoicewv.web.SystemWebViewEngine
-import app.gvoicewv.web.VisualMediaFilter
 import app.gvoicewv.web.VoiceWebScripts
 import app.gvoicewv.web.WebEngineHost
 import kotlinx.coroutines.NonCancellable
@@ -91,7 +85,10 @@ class MainActivity : ComponentActivity() {
     private var prefsLoaded = false
     private var initialLoadStarted = false
     private var openSettingsIfNotifDenied = false
-    private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooserLauncher = FileChooserLauncher(this) {
+        snackbarEvents.tryEmit(UiNotice(getString(R.string.file_picker_unavailable)))
+    }
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -104,26 +101,6 @@ class MainActivity : ComponentActivity() {
             if (shouldOpenSettings) {
                 SettingsIntents.openNotificationSettings(this)
             }
-        }
-
-    private val pickSingleVisualMediaLauncher =
-        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            deliverFileChooserResult(if (uri != null) arrayOf(uri) else null)
-        }
-
-    private val pickMultipleVisualMediaLauncher =
-        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-            deliverFileChooserResult(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
-        }
-
-    private val getSingleContentLauncher =
-        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            deliverFileChooserResult(if (uri != null) arrayOf(uri) else null)
-        }
-
-    private val getMultipleContentsLauncher =
-        registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-            deliverFileChooserResult(uris.takeIf { it.isNotEmpty() }?.toTypedArray())
         }
 
     private val audioPermissionsLauncher =
@@ -171,7 +148,7 @@ class MainActivity : ComponentActivity() {
             activity = this,
             labels = accountsState.value.associate { it.id to it.label },
             onRequestNotificationPermission = { requestNotificationsPermission(fromUserButton = false) },
-            onShowFileChooser = ::launchFileChooser,
+            onShowFileChooser = fileChooserLauncher::launch,
             onDownloadEvent = ::handleDownloadEvent,
             onRequestAudioPermissions = ::requestAudioPermissions,
         )
@@ -320,12 +297,7 @@ class MainActivity : ComponentActivity() {
                         lifecycleScope.launch { accountRegistry.setNotificationsEnabled(id, enabled) }
                     },
                     onRenameAccount = { id, name ->
-                        lifecycleScope.launch {
-                            accountRegistry.renameAccount(id, name)
-                            WebEngineHost.setAccountLabels(accountsState.value.map {
-                                if (it.id == id) it.copy(label = name.trim().ifBlank { it.label }) else it
-                            }.associate { it.id to it.label })
-                        }
+                        lifecycleScope.launch { accountRegistry.renameAccount(id, name) }
                     },
                     notificationsAllowed = notificationsAllowed,
                     ignoringBatteryOptimizations = ignoringBattery,
@@ -360,7 +332,7 @@ class MainActivity : ComponentActivity() {
                     onEndActiveCall = { CallSessionCoordinator.requestEndCall(applicationContext) },
                     onQuickNavigate = { url -> webEngine.loadUrl(url) },
                     onReload = { webEngine.reload() },
-                    onOpenExternalBrowser = ::openExternalUrl,
+                    onOpenExternalBrowser = { rawUrl -> ShareIntents.openExternalUrl(this, rawUrl) },
                     onDismissAuthBanner = { webEngine.dismissAuthBlockedBanner() },
                     webContent = { modifier ->
                         AndroidView(
@@ -391,8 +363,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        pendingFilePathCallback?.onReceiveValue(null)
-        pendingFilePathCallback = null
+        fileChooserLauncher.cancelPending()
         if (::connectivityMonitor.isInitialized) {
             connectivityMonitor.unregister()
         }
@@ -564,7 +535,7 @@ class MainActivity : ComponentActivity() {
             is InboundRoute.ComposeMessage -> {
                 webEngine.loadUrl(route.targetUrl)
                 route.clipboardPrefill?.let { text ->
-                    copyToClipboard(text)
+                    ShareIntents.copyToClipboard(this, text)
                     val notice = if (!route.recipient.isNullOrBlank()) {
                         "${getString(R.string.clipboard_prefill_message)} (${route.recipient})"
                     } else {
@@ -655,52 +626,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchFileChooser(
-        callback: ValueCallback<Array<Uri>>,
-        spec: FileChooserSpec,
-    ): Boolean {
-        pendingFilePathCallback?.onReceiveValue(null)
-        pendingFilePathCallback = callback
-
-        val launched = runCatching {
-            when (spec) {
-                is FileChooserSpec.VisualMedia -> {
-                    val mediaType = when (spec.filter) {
-                        VisualMediaFilter.IMAGE_ONLY -> ActivityResultContracts.PickVisualMedia.ImageOnly
-                        VisualMediaFilter.VIDEO_ONLY -> ActivityResultContracts.PickVisualMedia.VideoOnly
-                        VisualMediaFilter.IMAGE_AND_VIDEO -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
-                    }
-                    val request = PickVisualMediaRequest(mediaType)
-                    if (spec.allowMultiple) {
-                        pickMultipleVisualMediaLauncher.launch(request)
-                    } else {
-                        pickSingleVisualMediaLauncher.launch(request)
-                    }
-                }
-
-                is FileChooserSpec.GenericContent -> {
-                    if (spec.allowMultiple) {
-                        getMultipleContentsLauncher.launch(spec.mimeType)
-                    } else {
-                        getSingleContentLauncher.launch(spec.mimeType)
-                    }
-                }
-            }
-        }.isSuccess
-
-        if (!launched) {
-            pendingFilePathCallback = null
-            snackbarEvents.tryEmit(UiNotice(getString(R.string.file_picker_unavailable)))
-        }
-        return launched
-    }
-
-    private fun deliverFileChooserResult(uris: Array<Uri>?) {
-        val callback = pendingFilePathCallback ?: return
-        pendingFilePathCallback = null
-        callback.onReceiveValue(uris)
-    }
-
     private fun handleDownloadEvent(event: DownloadEvent) {
         when (event) {
             is DownloadEvent.Started -> {
@@ -716,7 +641,7 @@ class MainActivity : ComponentActivity() {
                     UiNotice(
                         message = getString(R.string.download_saved, event.fileName),
                         actionLabel = getString(R.string.share_action),
-                        onAction = { shareDownloadedFile(uri, mime) },
+                        onAction = { ShareIntents.shareFile(this, uri, mime) },
                     ),
                 )
             }
@@ -730,17 +655,5 @@ class MainActivity : ComponentActivity() {
                 snackbarEvents.tryEmit(UiNotice(getString(msgRes)))
             }
         }
-    }
-
-    private fun shareDownloadedFile(contentUri: Uri, mimeType: String) {
-        ShareIntents.shareFile(this, contentUri, mimeType)
-    }
-
-    private fun copyToClipboard(text: String) {
-        ShareIntents.copyToClipboard(this, text)
-    }
-
-    private fun openExternalUrl(rawUrl: String) {
-        ShareIntents.openExternalUrl(this, rawUrl)
     }
 }

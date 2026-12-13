@@ -110,21 +110,13 @@ object CallSessionCoordinator {
     fun declineIncomingCall(context: Context) {
         val accountId = _state.value.accountId
         onIncomingCallEnded(context, accountId)
-        if (accountId != null) {
-            WebEngineHost.declineIncomingCall(accountId)
-        } else {
-            WebEngineHost.declineIncomingCall()
-        }
+        WebEngineHost.declineIncomingCall(accountId)
     }
 
     fun answerIncomingCall(context: Context) {
         val accountId = _state.value.accountId
         dismissIncomingCallNotification(context)
-        if (accountId != null) {
-            WebEngineHost.answerIncomingCall(accountId)
-        } else {
-            WebEngineHost.answerIncomingCall()
-        }
+        WebEngineHost.answerIncomingCall(accountId)
     }
 
     fun onCallStarted(context: Context, accountId: String, accountLabel: String?) {
@@ -186,11 +178,7 @@ object CallSessionCoordinator {
                 onCallEnded(appContext, accountId)
             }
         }
-        if (accountId != null) {
-            WebEngineHost.requestEndActiveCall(accountId, end)
-        } else {
-            WebEngineHost.requestEndActiveCall(end)
-        }
+        WebEngineHost.requestEndActiveCall(accountId, end)
     }
 
     fun stopAudioOnly() {

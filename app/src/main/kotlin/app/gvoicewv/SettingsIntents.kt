@@ -52,12 +52,6 @@ internal object SettingsIntents {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = "package:${context.packageName}".toUri()
         }
-        runCatching {
-            if (context is Activity) {
-                context.startActivity(intent)
-            } else {
-                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-        }
+        launch(context, intent)
     }
 }
