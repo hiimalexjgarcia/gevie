@@ -5,9 +5,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "gvoice_prefs")
@@ -27,7 +29,15 @@ data class WrapperSettings(
     val layoutMode: LayoutMode = LayoutMode.MOBILE_OPTIMIZED,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val backgroundNotifications: Boolean = true,
-)
+    val optionsButtonOffsetDp: Float = DEFAULT_OPTIONS_BUTTON_OFFSET_DP,
+) {
+    companion object {
+        const val DEFAULT_OPTIONS_BUTTON_OFFSET_DP = 96f
+    }
+}
+
+internal fun sanitizeOptionsButtonOffsetDp(raw: Float?): Float =
+    raw?.takeIf { it.isFinite() && it >= 0f } ?: WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP
 
 /**
  * Persists user-configurable wrapper preferences backed by Jetpack DataStore.
@@ -38,6 +48,7 @@ class AppPreferences(private val context: Context) {
         val LAYOUT_MODE = stringPreferencesKey("layout_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val BACKGROUND_NOTIFICATIONS = booleanPreferencesKey("background_notifications")
+        val OPTIONS_BUTTON_OFFSET_DP = floatPreferencesKey("options_button_offset_dp")
     }
 
     val settings: Flow<WrapperSettings> =
@@ -54,13 +65,15 @@ class AppPreferences(private val context: Context) {
                 ?: ThemeMode.SYSTEM
 
             val backgroundNotifications = prefs[Keys.BACKGROUND_NOTIFICATIONS] ?: true
+            val optionsButtonOffsetDp = sanitizeOptionsButtonOffsetDp(prefs[Keys.OPTIONS_BUTTON_OFFSET_DP])
 
             WrapperSettings(
                 layoutMode = layoutMode,
                 themeMode = themeMode,
                 backgroundNotifications = backgroundNotifications,
+                optionsButtonOffsetDp = optionsButtonOffsetDp,
             )
-        }
+        }.distinctUntilChanged()
 
     suspend fun setLayoutMode(mode: LayoutMode) {
         context.dataStore.edit { prefs ->
@@ -77,6 +90,13 @@ class AppPreferences(private val context: Context) {
     suspend fun setBackgroundNotifications(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.BACKGROUND_NOTIFICATIONS] = enabled
+        }
+    }
+
+    suspend fun setOptionsButtonOffsetDp(offsetDp: Float) {
+        val sanitized = sanitizeOptionsButtonOffsetDp(offsetDp)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.OPTIONS_BUTTON_OFFSET_DP] = sanitized
         }
     }
 }

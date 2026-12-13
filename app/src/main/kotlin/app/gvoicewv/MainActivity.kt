@@ -34,6 +34,7 @@ import app.gvoicewv.account.ActiveAccountCoordinator
 import app.gvoicewv.data.AppPreferences
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
+import app.gvoicewv.data.sanitizeOptionsButtonOffsetDp
 import app.gvoicewv.download.DownloadEvent
 import app.gvoicewv.download.DownloadFailureReason
 import app.gvoicewv.intent.InboundRoute
@@ -212,17 +213,26 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            var appliedSettings: WrapperSettings? = null
             appPreferences.settings.collect { settings ->
+                val previous = appliedSettings
+                appliedSettings = settings
                 settingsState.value = settings
-                webEngine.setLayoutMode(settings.layoutMode)
-                applyThemeToSystemAndEngine(
-                    themeMode = settings.themeMode,
-                    effectiveDark = isEffectiveDark(settings.themeMode, systemNightState.value),
-                )
-                KeepAliveService.sync(
-                    applicationContext,
-                    settings.backgroundNotifications && notificationsAllowedState.value,
-                )
+                if (previous == null || previous.layoutMode != settings.layoutMode) {
+                    webEngine.setLayoutMode(settings.layoutMode)
+                }
+                if (previous == null || previous.themeMode != settings.themeMode) {
+                    applyThemeToSystemAndEngine(
+                        themeMode = settings.themeMode,
+                        effectiveDark = isEffectiveDark(settings.themeMode, systemNightState.value),
+                    )
+                }
+                if (previous == null || previous.backgroundNotifications != settings.backgroundNotifications) {
+                    KeepAliveService.sync(
+                        applicationContext,
+                        settings.backgroundNotifications && notificationsAllowedState.value,
+                    )
+                }
                 if (!initialLoadStarted) {
                     initialLoadStarted = true
                     val launchIntent = intent
@@ -320,6 +330,15 @@ class MainActivity : ComponentActivity() {
                         }
                         if (enabled && !notificationsAllowedState.value) {
                             requestNotificationsPermission(fromUserButton = true)
+                        }
+                    },
+                    onOptionsButtonOffsetChanged = { offsetDp ->
+                        val sanitized = sanitizeOptionsButtonOffsetDp(offsetDp)
+                        settingsState.value = settingsState.value.copy(optionsButtonOffsetDp = sanitized)
+                        lifecycleScope.launch {
+                            withContext(NonCancellable) {
+                                appPreferences.setOptionsButtonOffsetDp(sanitized)
+                            }
                         }
                     },
                     onRequestNotificationPermission = {

@@ -35,11 +35,12 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,6 +106,7 @@ fun GVoiceAppScreen(
     onSelectLayoutMode: (LayoutMode) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleBackgroundNotifications: (Boolean) -> Unit,
+    onOptionsButtonOffsetChanged: (Float) -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit = {},
@@ -122,11 +124,23 @@ fun GVoiceAppScreen(
     val imeVisible = WindowInsets.isImeVisible
 
     val density = LocalDensity.current
-    val defaultOffsetPx = remember(density) { with(density) { 96.dp.toPx() } }
     val minOffsetPx = remember(density) { with(density) { 12.dp.toPx() } }
     val buttonSizePx = remember(density) { with(density) { 38.dp.toPx() } }
     var containerHeightPx by remember { mutableIntStateOf(0) }
-    var verticalOffsetPx by rememberSaveable { mutableFloatStateOf(defaultOffsetPx) }
+    val persistedOffsetPx = remember(density, settings.optionsButtonOffsetDp) {
+        with(density) { settings.optionsButtonOffsetDp.dp.toPx() }
+    }
+    var dragOffsetPx by remember { mutableStateOf<Float?>(null) }
+    var isDragging by remember { mutableStateOf(false) }
+    val currentPersistedOffsetPx by rememberUpdatedState(persistedOffsetPx)
+    val currentContainerHeightPx by rememberUpdatedState(containerHeightPx)
+    val currentOnOptionsButtonOffsetChanged by rememberUpdatedState(onOptionsButtonOffsetChanged)
+
+    LaunchedEffect(persistedOffsetPx) {
+        if (!isDragging) {
+            dragOffsetPx = null
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -194,7 +208,8 @@ fun GVoiceAppScreen(
 
             if (!imeVisible && uiState.pageError == null) {
                 val maxOffsetPx = (containerHeightPx - buttonSizePx - minOffsetPx).coerceAtLeast(minOffsetPx)
-                val clampedOffsetPx = verticalOffsetPx.coerceIn(minOffsetPx, maxOffsetPx)
+                val activeOffsetPx = dragOffsetPx ?: persistedOffsetPx
+                val clampedOffsetPx = activeOffsetPx.coerceIn(minOffsetPx, maxOffsetPx)
 
                 FilledTonalIconButton(
                     onClick = { showOptionsSheet = true },
@@ -206,13 +221,54 @@ fun GVoiceAppScreen(
                         .padding(end = 8.dp)
                         .offset { IntOffset(0, clampedOffsetPx.roundToInt()) }
                         .size(38.dp)
-                        .pointerInput(containerHeightPx) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val currentMax = (containerHeightPx - buttonSizePx - minOffsetPx)
-                                    .coerceAtLeast(minOffsetPx)
-                                verticalOffsetPx = (verticalOffsetPx + dragAmount.y)
-                                    .coerceIn(minOffsetPx, currentMax)
+                        .pointerInput(density) {
+                            var dragActive = false
+                            fun finishDrag() {
+                                dragActive = false
+                                isDragging = false
+                                val height = currentContainerHeightPx
+                                val current = dragOffsetPx ?: return
+                                if (height > 0) {
+                                    val currentMax = (height - buttonSizePx - minOffsetPx)
+                                        .coerceAtLeast(minOffsetPx)
+                                    val clamped = current.coerceIn(minOffsetPx, currentMax)
+                                    dragOffsetPx = clamped
+                                    currentOnOptionsButtonOffsetChanged(with(density) { clamped.toDp().value })
+                                }
+                            }
+                            try {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        dragActive = true
+                                        isDragging = true
+                                        val height = currentContainerHeightPx
+                                        val base = dragOffsetPx ?: currentPersistedOffsetPx
+                                        dragOffsetPx = if (height > 0) {
+                                            val currentMax = (height - buttonSizePx - minOffsetPx)
+                                                .coerceAtLeast(minOffsetPx)
+                                            base.coerceIn(minOffsetPx, currentMax)
+                                        } else {
+                                            base
+                                        }
+                                    },
+                                    onDragEnd = { finishDrag() },
+                                    onDragCancel = { finishDrag() },
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    val height = currentContainerHeightPx
+                                    if (height > 0) {
+                                        val currentMax = (height - buttonSizePx - minOffsetPx)
+                                            .coerceAtLeast(minOffsetPx)
+                                        val current = dragOffsetPx ?: currentPersistedOffsetPx
+                                        dragOffsetPx = (current + dragAmount.y)
+                                            .coerceIn(minOffsetPx, currentMax)
+                                    }
+                                }
+                            } finally {
+                                if (dragActive) {
+                                    isDragging = false
+                                    dragOffsetPx = null
+                                }
                             }
                         },
                 ) {

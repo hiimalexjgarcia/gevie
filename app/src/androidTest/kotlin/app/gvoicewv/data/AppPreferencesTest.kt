@@ -28,6 +28,7 @@ class AppPreferencesTest {
         preferences.setLayoutMode(LayoutMode.MOBILE_OPTIMIZED)
         preferences.setThemeMode(ThemeMode.SYSTEM)
         preferences.setBackgroundNotifications(true)
+        preferences.setOptionsButtonOffsetDp(WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP)
     }
 
     @Test
@@ -35,19 +36,40 @@ class AppPreferencesTest {
         preferences.setLayoutMode(LayoutMode.DESKTOP_WIDE)
         preferences.setThemeMode(ThemeMode.DARK)
         preferences.setBackgroundNotifications(false)
+        preferences.setOptionsButtonOffsetDp(212.5f)
 
         val updated = preferences.settings.first()
         assertEquals(LayoutMode.DESKTOP_WIDE, updated.layoutMode)
         assertEquals(ThemeMode.DARK, updated.themeMode)
         assertFalse(updated.backgroundNotifications)
+        assertEquals(212.5f, updated.optionsButtonOffsetDp, 0.001f)
 
         preferences.setLayoutMode(LayoutMode.MOBILE_OPTIMIZED)
         preferences.setThemeMode(ThemeMode.SYSTEM)
         preferences.setBackgroundNotifications(true)
+        preferences.setOptionsButtonOffsetDp(WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP)
 
         val restored = preferences.settings.first()
         assertEquals(LayoutMode.MOBILE_OPTIMIZED, restored.layoutMode)
         assertEquals(ThemeMode.SYSTEM, restored.themeMode)
         assertTrue(restored.backgroundNotifications)
+        assertEquals(WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP, restored.optionsButtonOffsetDp, 0.001f)
+    }
+
+    @Test
+    fun invalidOptionsButtonOffsetSanitizesToDefault() = runBlocking {
+        preferences.setOptionsButtonOffsetDp(-5f)
+        assertEquals(
+            WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP,
+            preferences.settings.first().optionsButtonOffsetDp,
+            0.001f,
+        )
+
+        preferences.setOptionsButtonOffsetDp(Float.NaN)
+        assertEquals(
+            WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP,
+            preferences.settings.first().optionsButtonOffsetDp,
+            0.001f,
+        )
     }
 }
