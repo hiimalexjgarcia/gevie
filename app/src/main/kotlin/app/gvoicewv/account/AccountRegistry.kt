@@ -8,9 +8,19 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.accountDataStore: DataStore<Preferences> by preferencesDataStore(name = "gvoice_accounts")
+
+internal fun resolveActiveAccountId(accounts: List<Account>, storedActiveId: String?): String {
+    val trimmed = storedActiveId?.trim().orEmpty()
+    if (trimmed.isNotEmpty() && accounts.any { it.id == trimmed }) {
+        return trimmed
+    }
+    return accounts.firstOrNull()?.id ?: Account.DEFAULT_ID
+}
 
 /**
  * Persists the list of Google Voice accounts and which one is active. Backed by DataStore so the
@@ -25,13 +35,22 @@ class AccountRegistry(context: Context) {
     }
 
     val accounts: Flow<List<Account>> =
-        dataStore.data.map { prefs -> AccountCodec.decode(prefs[Keys.ACCOUNTS]) }
+        dataStore.data
+            .map { prefs -> AccountCodec.decode(prefs[Keys.ACCOUNTS]) }
+            .distinctUntilChanged()
 
     val activeAccountId: Flow<String> =
-        dataStore.data.map { prefs -> prefs[Keys.ACTIVE] ?: Account.DEFAULT_ID }
+        dataStore.data
+            .map { prefs ->
+                val decoded = AccountCodec.decode(prefs[Keys.ACCOUNTS])
+                resolveActiveAccountId(decoded, prefs[Keys.ACTIVE])
+            }
+            .distinctUntilChanged()
 
     suspend fun setActive(accountId: String) {
-        dataStore.edit { prefs -> prefs[Keys.ACTIVE] = accountId }
+        val target = accountId.trim()
+        if (target.isEmpty()) return
+        dataStore.edit { prefs -> prefs[Keys.ACTIVE] = target }
     }
 
     /** Adds a new account with a generated id and private profile, returning it. */
@@ -52,16 +71,21 @@ class AccountRegistry(context: Context) {
     }
 
     /** Removes an account. The default account cannot be removed; the active slot falls back to it. */
-    suspend fun removeAccount(accountId: String) {
-        if (accountId == Account.DEFAULT_ID) return
+    suspend fun removeAccount(accountId: String): String {
+        if (accountId == Account.DEFAULT_ID) {
+            return activeAccountId.first()
+        }
+        var nextActive = Account.DEFAULT_ID
         dataStore.edit { prefs ->
             val current = AccountCodec.decode(prefs[Keys.ACCOUNTS]).filterNot { it.id == accountId }
             prefs[Keys.ACCOUNTS] = AccountCodec.encode(current)
-            val active = prefs[Keys.ACTIVE]
-            if (active == accountId || current.none { it.id == active }) {
-                prefs[Keys.ACTIVE] = Account.DEFAULT_ID
-            }
+            nextActive = resolveActiveAccountId(
+                accounts = current,
+                storedActiveId = prefs[Keys.ACTIVE]?.takeUnless { it == accountId },
+            )
+            prefs[Keys.ACTIVE] = nextActive
         }
+        return nextActive
     }
 
     suspend fun setNotificationsEnabled(accountId: String, enabled: Boolean) {

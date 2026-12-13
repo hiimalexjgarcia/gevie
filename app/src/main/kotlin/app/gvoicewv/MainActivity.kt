@@ -34,6 +34,7 @@ import androidx.lifecycle.lifecycleScope
 import app.gvoicewv.call.CallSessionCoordinator
 import app.gvoicewv.account.Account
 import app.gvoicewv.account.AccountRegistry
+import app.gvoicewv.account.ActiveAccountCoordinator
 import app.gvoicewv.data.AppPreferences
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
@@ -52,8 +53,13 @@ import app.gvoicewv.web.SystemWebViewEngine
 import app.gvoicewv.web.VisualMediaFilter
 import app.gvoicewv.web.VoiceWebScripts
 import app.gvoicewv.web.WebEngineHost
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Single-activity host for GVoice WV, preserving the embedded WebView across configuration
@@ -69,8 +75,10 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var appPreferences: AppPreferences
     private lateinit var accountRegistry: AccountRegistry
+    private lateinit var activeAccountCoordinator: ActiveAccountCoordinator
     private lateinit var webEngine: SystemWebViewEngine
     private lateinit var connectivityMonitor: ConnectivityMonitor
+    private val accountMutationMutex = Mutex()
 
     private val settingsState = mutableStateOf(WrapperSettings())
     private val accountsState = mutableStateOf<List<Account>>(emptyList())
@@ -170,17 +178,14 @@ class MainActivity : ComponentActivity() {
         webEngine.syncNotificationPermission()
         webEngine.syncMicrophonePermission()
 
+        val initialActiveId = WebEngineHost.activeId()
+        activeAccountCoordinator = ActiveAccountCoordinator(initialActiveId)
+        activeAccountIdState.value = initialActiveId
+
         lifecycleScope.launch {
             accountRegistry.accounts.collect { accounts ->
                 accountsState.value = accounts
                 WebEngineHost.setAccountLabels(accounts.associate { it.id to it.label })
-            }
-        }
-        lifecycleScope.launch {
-            accountRegistry.activeAccountId.collect { accountId ->
-                if (accountId != activeAccountIdState.value) {
-                    switchAccount(accountId)
-                }
             }
         }
 
@@ -243,9 +248,23 @@ class MainActivity : ComponentActivity() {
                 )
                 if (!initialLoadStarted) {
                     initialLoadStarted = true
+                    val launchIntent = intent
+                    val startupGen = activeAccountCoordinator.currentGeneration
+                    val persistedActiveId = accountRegistry.activeAccountId.first()
+                    if (activeAccountCoordinator.applyStartupPersisted(
+                            persistedAccountId = persistedActiveId,
+                            startupGeneration = startupGen,
+                            hasExplicitIntentTarget = hasExplicitAccountTarget(launchIntent),
+                            engineActiveId = WebEngineHost.activeId(),
+                        )
+                    ) {
+                        switchAccount(persistedActiveId)
+                    }
                     prefsLoaded = true
-                    if (webEngine.webView.url.isNullOrBlank() || isExplicitInboundAction(intent)) {
-                        handleInboundIntent(intent)
+                    if (intent === launchIntent &&
+                        (webEngine.webView.url.isNullOrBlank() || isExplicitInboundAction(launchIntent))
+                    ) {
+                        handleInboundIntent(launchIntent)
                     }
                 }
             }
@@ -294,14 +313,9 @@ class MainActivity : ComponentActivity() {
                     settings = settings,
                     accounts = accountsState.value,
                     activeAccountId = activeAccountIdState.value,
-                    onSelectAccount = { id -> lifecycleScope.launch { accountRegistry.setActive(id) } },
-                    onAddAccount = { label -> lifecycleScope.launch { accountRegistry.addAccount(label) } },
-                    onRemoveAccount = { id ->
-                        lifecycleScope.launch {
-                            WebEngineHost.removeAccount(id)
-                            accountRegistry.removeAccount(id)
-                        }
-                    },
+                    onSelectAccount = ::selectAccount,
+                    onAddAccount = ::addAccount,
+                    onRemoveAccount = ::removeAccount,
                     onToggleAccountNotifications = { id, enabled ->
                         lifecycleScope.launch { accountRegistry.setNotificationsEnabled(id, enabled) }
                     },
@@ -398,6 +412,72 @@ class MainActivity : ComponentActivity() {
         settingsState.value.backgroundNotifications && notificationsAllowedState.value
 
     /**
+     * Switches immediately to [accountId] (when not already active) and persists the choice to
+     * [AccountRegistry] under [accountMutationMutex] so user taps, notification opens, and
+     * incoming-call switches never drift out of sync with DataStore.
+     */
+    private fun selectAccount(accountId: String) {
+        if (!::webEngine.isInitialized || !::activeAccountCoordinator.isInitialized) return
+        val decision = activeAccountCoordinator.requestExplicitSwitch(
+            accountId = accountId,
+            engineActiveId = WebEngineHost.activeId(),
+        ) ?: return
+        if (decision.shouldSwitchEngine) {
+            switchAccount(decision.targetAccountId)
+        }
+        lifecycleScope.launch {
+            accountMutationMutex.withLock {
+                if (activeAccountCoordinator.isLatest(decision.generation)) {
+                    withContext(NonCancellable) {
+                        accountRegistry.setActive(decision.targetAccountId)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun addAccount(label: String) {
+        val gen = activeAccountCoordinator.beginRegistryMutation()
+        lifecycleScope.launch {
+            val added = accountMutationMutex.withLock {
+                withContext(NonCancellable) {
+                    accountRegistry.addAccount(label)
+                }
+            }
+            if (activeAccountCoordinator.applyRegistryResult(
+                    accountId = added.id,
+                    mutationGeneration = gen,
+                    engineActiveId = WebEngineHost.activeId(),
+                )
+            ) {
+                switchAccount(added.id)
+            }
+        }
+    }
+
+    private fun removeAccount(accountId: String) {
+        if (accountId == Account.DEFAULT_ID) return
+        val gen = activeAccountCoordinator.beginRegistryMutation()
+        lifecycleScope.launch {
+            val nextActiveId = accountMutationMutex.withLock {
+                withContext(NonCancellable) {
+                    accountRegistry.removeAccount(accountId)
+                }.also {
+                    WebEngineHost.removeAccount(accountId)
+                }
+            }
+            if (activeAccountCoordinator.applyRegistryResult(
+                    accountId = nextActiveId,
+                    mutationGeneration = gen,
+                    engineActiveId = WebEngineHost.activeId(),
+                )
+            ) {
+                switchAccount(nextActiveId)
+            }
+        }
+    }
+
+    /**
      * Switches the foreground WebView to [accountId]'s already-loaded session and re-applies the
      * current layout, theme, and permission state so the newly shown account renders correctly.
      */
@@ -439,7 +519,7 @@ class MainActivity : ComponentActivity() {
                 val categoryName = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_CATEGORY)
                 val notifAccount = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_ACCOUNT)
                 if (!notifAccount.isNullOrBlank()) {
-                    switchAccount(notifAccount)
+                    selectAccount(notifAccount)
                 }
                 NotificationHelper.cancelWebNotification(this, tag, notifAccount)
                 webEngine.handleNotificationOpen(notifKey, categoryName)
@@ -447,7 +527,9 @@ class MainActivity : ComponentActivity() {
             }
 
             NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN -> {
-                CallSessionCoordinator.state.value.accountId?.let { switchAccount(it) }
+                CallSessionCoordinator.state.value.accountId
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { selectAccount(it) }
                 if (webEngine.webView.url.isNullOrBlank()) {
                     webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
                 }
@@ -456,9 +538,10 @@ class MainActivity : ComponentActivity() {
 
             NotificationHelper.ACTION_ANSWER_INCOMING_CALL -> {
                 val ringingAccountId = CallSessionCoordinator.state.value.accountId
+                    ?.takeIf { it.isNotBlank() }
                 CallSessionCoordinator.dismissIncomingCallNotification(this)
                 if (ringingAccountId != null) {
-                    switchAccount(ringingAccountId)
+                    selectAccount(ringingAccountId)
                 }
                 if (webEngine.webView.url.isNullOrBlank()) {
                     webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
@@ -495,6 +578,16 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun hasExplicitAccountTarget(incoming: Intent?): Boolean =
+        when (incoming?.action) {
+            NotificationHelper.ACTION_OPEN_NOTIFICATION ->
+                !incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_ACCOUNT).isNullOrBlank()
+            NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN,
+            NotificationHelper.ACTION_ANSWER_INCOMING_CALL ->
+                !CallSessionCoordinator.state.value.accountId.isNullOrBlank()
+            else -> false
+        }
 
     private fun isExplicitInboundAction(incoming: Intent?): Boolean {
         val action = incoming?.action
