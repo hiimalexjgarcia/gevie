@@ -2,6 +2,10 @@ package app.gvoicewv.ui
 
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -11,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.gvoicewv.account.Account
 import app.gvoicewv.call.CallAudioRoute
 import app.gvoicewv.call.CallUiState
 import app.gvoicewv.data.LayoutMode
@@ -33,6 +38,9 @@ class GVoiceAppScreenTest {
         uiState: WebEngineUiState = WebEngineUiState(isLoading = false),
         isOnline: Boolean = true,
         settings: WrapperSettings = WrapperSettings(),
+        accounts: List<Account> = emptyList(),
+        activeAccountId: String = Account.DEFAULT_ID,
+        onSelectAccount: (String) -> Unit = {},
         notificationsAllowed: Boolean = true,
         ignoringBatteryOptimizations: Boolean = true,
         callUiState: CallUiState = CallUiState(),
@@ -55,6 +63,9 @@ class GVoiceAppScreenTest {
                     uiState = uiState,
                     isOnline = isOnline,
                     settings = settings,
+                    accounts = accounts,
+                    activeAccountId = activeAccountId,
+                    onSelectAccount = onSelectAccount,
                     notificationsAllowed = notificationsAllowed,
                     ignoringBatteryOptimizations = ignoringBatteryOptimizations,
                     snackbarHostState = SnackbarHostState(),
@@ -287,5 +298,62 @@ class GVoiceAppScreenTest {
 
         composeRule.onNode(hasText("Headset") and hasClickAction()).performClick()
         assertEquals(CallAudioRoute.WIRED_HEADSET, selectedRoute)
+    }
+
+    @Test
+    fun accountSwitcherUpdatesSelectionWhenSwitchingBetweenAccounts() {
+        val accounts = listOf(
+            Account.DEFAULT_ACCOUNT,
+            Account(id = "a2", label = "Account 2", profileName = Account.profileNameFor("a2")),
+        )
+        val selectedIds = mutableListOf<String>()
+        var activeAccountId by mutableStateOf(Account.DEFAULT_ID)
+
+        composeRule.setContent {
+            GVoiceTheme {
+                GVoiceAppScreen(
+                    uiState = WebEngineUiState(isLoading = false),
+                    isOnline = true,
+                    settings = WrapperSettings(),
+                    accounts = accounts,
+                    activeAccountId = activeAccountId,
+                    onSelectAccount = { id ->
+                        selectedIds.add(id)
+                        activeAccountId = id
+                    },
+                    notificationsAllowed = true,
+                    ignoringBatteryOptimizations = true,
+                    snackbarHostState = SnackbarHostState(),
+                    onSelectLayoutMode = {},
+                    onSelectThemeMode = {},
+                    onToggleBackgroundNotifications = {},
+                    onRequestNotificationPermission = {},
+                    onOpenBatterySettings = {},
+                    onQuickNavigate = {},
+                    onReload = {},
+                    onOpenExternalBrowser = {},
+                    onDismissAuthBanner = {},
+                    webContent = { Text("WebView Placeholder") },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Open GVoice WV options").performClick()
+        composeRule.onAllNodes(hasText("Notifications on · Active")).assertCountEquals(1)
+        composeRule.onNodeWithText("Account 2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("a2"), selectedIds)
+        assertEquals("a2", activeAccountId)
+        composeRule.onAllNodes(hasText("Notifications on · Active")).assertCountEquals(1)
+        composeRule.onNodeWithText("Notifications on").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Account 1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("a2", Account.DEFAULT_ID), selectedIds)
+        assertEquals(Account.DEFAULT_ID, activeAccountId)
+        composeRule.onAllNodes(hasText("Notifications on · Active")).assertCountEquals(1)
+        composeRule.onNodeWithText("Notifications on").assertIsDisplayed()
     }
 }
