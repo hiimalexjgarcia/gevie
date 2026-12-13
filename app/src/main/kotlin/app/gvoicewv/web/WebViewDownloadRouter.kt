@@ -46,7 +46,7 @@ internal class WebViewDownloadRouter(
             else -> {
                 val dest = OriginPolicy.classify(targetUrl)
                 if (dest != OriginPolicy.Destination.VOICE_APP &&
-                    dest != OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA &&
+                    dest != OriginPolicy.Destination.AUTH_OR_INFRA &&
                     dest != OriginPolicy.Destination.EXTERNAL_BROWSER
                 ) {
                     return

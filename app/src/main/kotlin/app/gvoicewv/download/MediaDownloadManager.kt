@@ -70,7 +70,7 @@ class MediaDownloadManager(
                 setMimeType(resolvedMime)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                if (OriginPolicy.shouldAttachGoogleCookies(url)) {
+                if (OriginPolicy.shouldAttachSessionCookies(url)) {
                     val cookies = CookieManager.getInstance().getCookie(url)
                     if (!cookies.isNullOrBlank()) {
                         addRequestHeader("Cookie", cookies)

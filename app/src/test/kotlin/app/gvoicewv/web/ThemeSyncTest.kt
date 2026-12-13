@@ -28,4 +28,12 @@ class ThemeSyncTest {
             VoiceWebScripts.buildThemeApplyJsCall(ThemeMode.SYSTEM, effectiveDark = true),
         )
     }
+
+    @Test
+    fun `buildHighContrastJsCall generates high contrast state and helper invocation`() {
+        val enabledCall = VoiceWebScripts.buildHighContrastJsCall(true)
+        val disabledCall = VoiceWebScripts.buildHighContrastJsCall(false)
+        assert(enabledCall.contains("true") && enabledCall.contains("__gvoiceWvSetHighContrast"))
+        assert(disabledCall.contains("false") && disabledCall.contains("__gvoiceWvSetHighContrast"))
+    }
 }

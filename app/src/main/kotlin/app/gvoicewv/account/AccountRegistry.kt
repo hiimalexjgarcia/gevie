@@ -23,7 +23,7 @@ internal fun resolveActiveAccountId(accounts: List<Account>, storedActiveId: Str
 }
 
 /**
- * Persists the list of Google Voice accounts and which one is active. Backed by DataStore so the
+ * Persists the list of accounts and which one is active. Backed by DataStore so the
  * registry survives process death and is shared by the Activity and background services.
  */
 class AccountRegistry(context: Context) {

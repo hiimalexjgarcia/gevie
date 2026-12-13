@@ -9,6 +9,12 @@
         window.__gvoiceWvDesiredTheme.dark
       );
     }
+    if (
+      typeof window.__gvoiceWvHighContrast === 'boolean' &&
+      typeof window.__gvoiceWvSetHighContrast === 'function'
+    ) {
+      window.__gvoiceWvSetHighContrast(window.__gvoiceWvHighContrast);
+    }
     return;
   }
   window.__gvoiceWvUiFixesInit = true;
@@ -92,7 +98,7 @@
     true
   );
 
-  /* --- Theme synchronization between native wrapper and Google Voice web app --- */
+  /* --- Theme synchronization between native wrapper and voice web app --- */
 
   var initialDesired = window.__gvoiceWvDesiredTheme;
   var themeState = {
@@ -401,7 +407,7 @@
     });
   }
 
-  function syncOneGoogleBar() {
+  function syncTopBar() {
     try {
       if (window.gbar && window.gbar.a) {
         if (typeof window.gbar.a.bf === 'function') {
@@ -438,10 +444,10 @@
 
   function scheduleOgbSync() {
     clearOgbRetryTimers();
-    syncOneGoogleBar();
+    syncTopBar();
     var delays = [250, 900, 2200];
     for (var i = 0; i < delays.length; i++) {
-      ogbRetryTimers.push(setTimeout(syncOneGoogleBar, delays[i]));
+      ogbRetryTimers.push(setTimeout(syncTopBar, delays[i]));
     }
   }
 
@@ -458,19 +464,35 @@
     scheduleOgbSync();
   };
 
+  function syncHighContrastDom() {
+    var enabled = !!window.__gvoiceWvHighContrast;
+    var html = document.documentElement;
+    if (html) {
+      html.setAttribute('data-gvwv-high-contrast', enabled ? 'true' : 'false');
+    }
+  }
+
+  window.__gvoiceWvSetHighContrast = function (enabled) {
+    window.__gvoiceWvHighContrast = !!enabled;
+    syncHighContrastDom();
+  };
+
   startThemeObserver();
 
   document.addEventListener('DOMContentLoaded', function () {
     syncThemeDom();
+    syncHighContrastDom();
     scheduleOgbSync();
   });
 
   window.addEventListener('load', function () {
     syncThemeDom();
+    syncHighContrastDom();
     scheduleOgbSync();
   });
 
   if (initialDesired) {
     window.__gvoiceWvApplyTheme(initialDesired.mode, initialDesired.dark);
   }
+  syncHighContrastDom();
 })();

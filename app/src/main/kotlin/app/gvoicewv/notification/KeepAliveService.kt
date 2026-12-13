@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Optional low-priority foreground service that keeps the embedded Google Voice
+ * Optional low-priority foreground service that keeps the embedded web app
  * WebView stream active for incoming message notifications while minimized.
  */
 class KeepAliveService : Service() {
@@ -56,6 +56,7 @@ class KeepAliveService : Service() {
             return START_NOT_STICKY
         }
 
+        NotificationHelper.cancelReconnectNotification(this)
         return START_STICKY
     }
 
@@ -73,6 +74,28 @@ class KeepAliveService : Service() {
                 runCatching { ContextCompat.startForegroundService(context, serviceIntent) }
             } else {
                 runCatching { context.stopService(serviceIntent) }
+            }
+        }
+
+        /**
+         * Attempts to start [KeepAliveService] from a background receiver (boot or app upgrade).
+         * On Android 12+/15+ where foreground service launch from background/boot may be blocked,
+         * falls back to posting a tap-to-reconnect notification.
+         */
+        fun syncOrNotifyReconnect(context: Context) {
+            val appContext = context.applicationContext
+            if (!NotificationHelper.canPostNotifications(appContext)) return
+            val serviceIntent = Intent(appContext, KeepAliveService::class.java)
+            val started = try {
+                ContextCompat.startForegroundService(appContext, serviceIntent)
+                true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalStateException) {
+                false
+            }
+            if (!started) {
+                NotificationHelper.showReconnectNotification(appContext)
             }
         }
     }

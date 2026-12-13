@@ -14,7 +14,7 @@ import android.webkit.WebView
  *
  * Chromium freezes every JavaScript task queue in a hidden page after roughly one minute
  * (`blink::features::kStopInBackground`, enabled by default on Android). A detached WebView is
- * therefore unable to finish Google Voice's inbox sync or call [android.webkit.WebView]'s
+ * therefore unable to finish inbox sync or call [android.webkit.WebView]'s
  * notification bridge until the app is opened again. Hosting the WebView in a visible window
  * keeps `document.visibilityState == "visible"` and prevents that freeze.
  */

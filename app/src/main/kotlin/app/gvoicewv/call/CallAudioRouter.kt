@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Routes Google Voice WebRTC call audio through communication mode ([AudioManager.MODE_IN_COMMUNICATION]),
+ * Routes WebRTC call audio through communication mode ([AudioManager.MODE_IN_COMMUNICATION]),
  * prioritizes Bluetooth / wired headsets / earpiece over speakerphone, and manages a proximity
  * screen-off wake lock while the earpiece is active.
  */
@@ -87,6 +87,16 @@ class CallAudioRouter(
         }
     }
 
+    fun setMicrophoneMute(muted: Boolean) {
+        synchronized(lock) {
+            val current = _state.value
+            if (!current.isCallActive) return
+            val am = audioManager ?: return
+            runCatching { am.isMicrophoneMute = muted }
+            _state.value = current.copy(isMuted = muted)
+        }
+    }
+
     private inline fun updateActiveRoute(
         chooseRoute: (CallUiState, Set<CallAudioRoute>) -> CallAudioRoute,
     ) {
@@ -117,6 +127,7 @@ class CallAudioRouter(
                 unregisterDeviceListeners(am)
                 clearPlatformRoute(am)
                 if (wasActive) {
+                    runCatching { am.isMicrophoneMute = false }
                     am.mode = if (savedAudioMode == AudioManager.MODE_IN_COMMUNICATION) {
                         AudioManager.MODE_NORMAL
                     } else {

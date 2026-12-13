@@ -18,17 +18,23 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -53,13 +59,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
 import app.gvoicewv.R
 import app.gvoicewv.account.Account
 import app.gvoicewv.call.CallAudioRoute
 import app.gvoicewv.call.CallUiState
+import app.gvoicewv.call.VoicemailPlaybackState
+import app.gvoicewv.data.CallRedirectionMode
 import app.gvoicewv.data.LayoutMode
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
+import app.gvoicewv.web.FileChooserSpec
 import app.gvoicewv.web.WebEngineUiState
 import kotlin.math.roundToInt
 
@@ -117,7 +127,22 @@ fun GVoiceAppScreen(
     callUiState: CallUiState = CallUiState(),
     onToggleCallSpeaker: () -> Unit = {},
     onSelectCallRoute: (CallAudioRoute) -> Unit = {},
+    onToggleCallMute: () -> Unit = {},
     onEndActiveCall: () -> Unit = {},
+    voicemailUiState: VoicemailPlaybackState = VoicemailPlaybackState(),
+    onSelectVoicemailRoute: (CallAudioRoute) -> Unit = {},
+    pendingFilePickerSpec: FileChooserSpec? = null,
+    onFilePickerTakePhoto: () -> Unit = {},
+    onFilePickerChooseLibrary: () -> Unit = {},
+    onDismissFilePicker: () -> Unit = {},
+    callRedirectionSupported: Boolean = false,
+    callRedirectionRoleHeld: Boolean = false,
+    onToggleHighContrast: (Boolean) -> Unit = {},
+    onToggleBubbles: (Boolean) -> Unit = {},
+    onToggleContactEnrichment: (Boolean) -> Unit = {},
+    onSelectCallRedirectionMode: (CallRedirectionMode) -> Unit = {},
+    onRequestCallRedirectionRole: () -> Unit = {},
+    onOpenNotificationChannels: () -> Unit = {},
     webContent: @Composable (Modifier) -> Unit,
 ) {
     var showOptionsSheet by rememberSaveable { mutableStateOf(false) }
@@ -164,7 +189,7 @@ fun GVoiceAppScreen(
                 )
             }
 
-            if ((!isOnline || callUiState.isCallActive) && uiState.pageError == null) {
+            if ((!isOnline || callUiState.isCallActive || voicemailUiState.isPlaying) && uiState.pageError == null) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -181,6 +206,12 @@ fun GVoiceAppScreen(
                             onToggleSpeaker = onToggleCallSpeaker,
                             onSelectRoute = onSelectCallRoute,
                             onEndCall = onEndActiveCall,
+                            onToggleMute = onToggleCallMute,
+                        )
+                    } else if (voicemailUiState.isPlaying) {
+                        VoicemailAudioBar(
+                            voicemailState = voicemailUiState,
+                            onSelectRoute = onSelectVoicemailRoute,
                         )
                     }
                 }
@@ -326,7 +357,53 @@ fun GVoiceAppScreen(
                     showOptionsSheet = false
                     onOpenExternalBrowser(uiState.currentUrl)
                 },
+                callRedirectionSupported = callRedirectionSupported,
+                callRedirectionRoleHeld = callRedirectionRoleHeld,
+                onToggleHighContrast = onToggleHighContrast,
+                onToggleBubbles = onToggleBubbles,
+                onToggleContactEnrichment = onToggleContactEnrichment,
+                onSelectCallRedirectionMode = onSelectCallRedirectionMode,
+                onRequestCallRedirectionRole = onRequestCallRedirectionRole,
+                onOpenNotificationChannels = {
+                    showOptionsSheet = false
+                    onOpenNotificationChannels()
+                },
             )
         }
+    }
+
+    if (pendingFilePickerSpec != null) {
+        AlertDialog(
+            onDismissRequest = onDismissFilePicker,
+            title = { Text(stringResource(R.string.media_chooser_title)) },
+            text = {
+                Column {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.media_chooser_camera)) },
+                        leadingContent = {
+                            Icon(imageVector = Icons.Rounded.PhotoCamera, contentDescription = null)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onFilePickerTakePhoto),
+                    )
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.media_chooser_library)) },
+                        leadingContent = {
+                            Icon(imageVector = Icons.Rounded.PhotoLibrary, contentDescription = null)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onFilePickerChooseLibrary),
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onDismissFilePicker) {
+                    Text(stringResource(R.string.dismiss))
+                }
+            },
+        )
     }
 }

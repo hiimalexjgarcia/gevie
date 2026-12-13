@@ -27,8 +27,8 @@ sealed interface DownloadBridgeAction {
 }
 
 /**
- * Pure-Kotlin parser for chunked `blob:` download messages posted from
- * `https://voice.google.com`. Avoids `org.json.JSONObject` so unit tests run on plain JVM.
+ * Pure-Kotlin parser for chunked `blob:` download messages posted from the voice web origin.
+ * Avoids `org.json.JSONObject` so unit tests run on plain JVM.
  */
 object DownloadBridgeParser {
     const val MAX_DOWNLOAD_BYTES: Long = 25L * 1024L * 1024L

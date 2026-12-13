@@ -27,6 +27,8 @@ internal class VoiceScriptController(private val appContext: Context) {
     private val notificationPolyfillJsText: String by lazy { loadAsset("web/notification_polyfill.js") }
     private val blobDownloadHelperJsText: String by lazy { loadAsset("web/blob_download_helper.js") }
     private val callLifecycleBridgeJsText: String by lazy { loadAsset("web/call_lifecycle_bridge.js") }
+    private val voicemailAudioBridgeJsText: String by lazy { loadAsset("web/voicemail_audio_bridge.js") }
+    private val shareComposeHelperJsText: String by lazy { loadAsset("web/share_compose_helper.js") }
     private val mobileInjectionScript: String by lazy {
         VoiceWebScripts.buildStyleAndScriptInjector(
             styleElementId = VoiceWebScripts.MOBILE_STYLE_ELEMENT_ID,
@@ -39,6 +41,8 @@ internal class VoiceScriptController(private val appContext: Context) {
     private var notificationPolyfillScriptHandler: ScriptHandler? = null
     private var blobDownloadScriptHandler: ScriptHandler? = null
     private var callLifecycleScriptHandler: ScriptHandler? = null
+    private var voicemailAudioScriptHandler: ScriptHandler? = null
+    private var shareComposeScriptHandler: ScriptHandler? = null
     private var mobileCssScriptHandler: ScriptHandler? = null
 
     fun installInitial(
@@ -48,8 +52,9 @@ internal class VoiceScriptController(private val appContext: Context) {
         notifPerm: String,
         micPerm: String,
         isAppForeground: Boolean,
+        highContrast: Boolean = false,
     ) {
-        updateTheme(webView, themeMode, effectiveDark)
+        updateTheme(webView, themeMode, effectiveDark, highContrast)
         updateNotificationPolyfill(webView, notifPerm, micPerm, isAppForeground)
         blobDownloadScriptHandler = replaceDocumentStartScript(
             webView,
@@ -61,14 +66,42 @@ internal class VoiceScriptController(private val appContext: Context) {
             callLifecycleScriptHandler,
             callLifecycleBridgeJsText,
         )
+        voicemailAudioScriptHandler = replaceDocumentStartScript(
+            webView,
+            voicemailAudioScriptHandler,
+            voicemailAudioBridgeJsText,
+        )
+        shareComposeScriptHandler = replaceDocumentStartScript(
+            webView,
+            shareComposeScriptHandler,
+            shareComposeHelperJsText,
+        )
     }
 
-    fun updateTheme(webView: WebView, themeMode: ThemeMode, effectiveDark: Boolean) {
+    fun updateTheme(
+        webView: WebView,
+        themeMode: ThemeMode,
+        effectiveDark: Boolean,
+        highContrast: Boolean = false,
+    ) {
         voiceUiFixesScriptHandler = replaceDocumentStartScript(
             webView,
             voiceUiFixesScriptHandler,
-            buildVoiceUiFixesScript(themeMode, effectiveDark),
+            buildVoiceUiFixesScript(themeMode, effectiveDark, highContrast),
         )
+    }
+
+    fun setHighContrast(
+        webView: WebView,
+        enabled: Boolean,
+        themeMode: ThemeMode = ThemeMode.SYSTEM,
+        effectiveDark: Boolean = false,
+        applyToLivePage: Boolean = false,
+    ) {
+        updateTheme(webView, themeMode, effectiveDark, enabled)
+        if (applyToLivePage) {
+            webView.evaluateJavascript(VoiceWebScripts.buildHighContrastJsCall(enabled), null)
+        }
     }
 
     fun updateNotificationPolyfill(
@@ -109,10 +142,11 @@ internal class VoiceScriptController(private val appContext: Context) {
         notifPerm: String,
         micPerm: String,
         isAppForeground: Boolean,
+        highContrast: Boolean = false,
     ) {
         // Clear the one-time init guard so the polyfill fully re-installs on every Voice page
         // load, including account switches where the SPA reloads without a new document context
-        // but Google Voice's code may have replaced window.Notification with its own stub.
+        // but the web app's code may have replaced window.Notification with its own stub.
         webView.evaluateJavascript("window.__gvoiceWvNotifPolyfillInit = false;", null)
         webView.evaluateJavascript(
             buildNotificationPolyfillScript(notifPerm, micPerm, isAppForeground),
@@ -120,7 +154,9 @@ internal class VoiceScriptController(private val appContext: Context) {
         )
         webView.evaluateJavascript(blobDownloadHelperJsText, null)
         webView.evaluateJavascript(callLifecycleBridgeJsText, null)
-        webView.evaluateJavascript(buildVoiceUiFixesScript(themeMode, effectiveDark), null)
+        webView.evaluateJavascript(voicemailAudioBridgeJsText, null)
+        webView.evaluateJavascript(shareComposeHelperJsText, null)
+        webView.evaluateJavascript(buildVoiceUiFixesScript(themeMode, effectiveDark, highContrast), null)
         if (layoutMode == LayoutMode.MOBILE_OPTIMIZED) {
             webView.evaluateJavascript(mobileInjectionScript, null)
         }
@@ -137,6 +173,10 @@ internal class VoiceScriptController(private val appContext: Context) {
         blobDownloadScriptHandler = null
         removeScriptHandler(callLifecycleScriptHandler)
         callLifecycleScriptHandler = null
+        removeScriptHandler(voicemailAudioScriptHandler)
+        voicemailAudioScriptHandler = null
+        removeScriptHandler(shareComposeScriptHandler)
+        shareComposeScriptHandler = null
     }
 
     fun applyDarkSettings(settings: WebSettings, isDark: Boolean) {
@@ -172,9 +212,14 @@ internal class VoiceScriptController(private val appContext: Context) {
             "window.__gvoiceWvAppForeground = $isAppForeground;\n" +
             notificationPolyfillJsText
 
-    private fun buildVoiceUiFixesScript(themeMode: ThemeMode, effectiveDark: Boolean): String {
+    private fun buildVoiceUiFixesScript(
+        themeMode: ThemeMode,
+        effectiveDark: Boolean,
+        highContrast: Boolean,
+    ): String {
         val modeLiteral = "\"${VoiceWebScripts.toJsThemeMode(themeMode)}\""
-        return "window.__gvoiceWvDesiredTheme = { mode: $modeLiteral, dark: $effectiveDark };\n$voiceUiFixesBaseScript"
+        return "window.__gvoiceWvDesiredTheme = { mode: $modeLiteral, dark: $effectiveDark };\n" +
+            "window.__gvoiceWvHighContrast = $highContrast;\n$voiceUiFixesBaseScript"
     }
 
     private fun replaceDocumentStartScript(

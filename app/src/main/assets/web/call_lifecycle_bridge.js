@@ -1,5 +1,5 @@
 /*
- * Origin-scoped WebRTC call lifecycle bridge injected only onto https://voice.google.com.
+ * Origin-scoped WebRTC call lifecycle bridge injected only onto the configured voice web origin.
  * Tracks live RTCPeerConnection instances and incoming call DOM prompts (ignoring standalone
  * getUserMedia permission probes) to notify window.GVoiceCallBridge on active and incoming call
  * transitions, and exposes UI Answer / Decline / Hang-up helpers.
@@ -13,6 +13,8 @@
   var incomingRinging = false;
   var lastIncomingTitle = '';
   var lastIncomingSubtitle = '';
+  var lastActiveCaller = '';
+  var lastMutedState = null;
   var sweepTimer = null;
   var recomputePending = false;
   var observerAttached = false;
@@ -94,6 +96,38 @@
     };
   }
 
+  function findMuteButton() {
+    return findVisibleButton([
+      'button[gv-test-id="in-call-mute"]',
+      'gv-in-call button[aria-label*="Unmute" i]',
+      'gv-in-call button[aria-label*="Mute" i]',
+      'gv-call-sidebar button[aria-label*="Unmute" i]',
+      'gv-call-sidebar button[aria-label*="Mute" i]',
+    ]);
+  }
+
+  function readButtonMuted(btn) {
+    if (!btn) return null;
+    var ariaPressed = btn.getAttribute('aria-pressed');
+    if (ariaPressed === 'true') return true;
+    if (ariaPressed === 'false') {
+      var label = btn.getAttribute('aria-label') || '';
+      if (/unmute/i.test(label)) return true;
+      return false;
+    }
+    var ariaLabel = btn.getAttribute('aria-label') || '';
+    if (/unmute/i.test(ariaLabel)) return true;
+    if (/mute/i.test(ariaLabel)) return false;
+    return null;
+  }
+
+  function readActiveCallerTitle() {
+    return readFirstText([
+      'gv-in-call-remote-party .remote-display-title',
+      'gv-call-sidebar .remote-display-title',
+    ]);
+  }
+
   function isPcLive(pc) {
     if (!pc) return false;
     return (
@@ -162,7 +196,25 @@
     var isNowActive = activePcs.size > 0 && !isRingingNow;
     if (isNowActive !== callActive) {
       callActive = isNowActive;
+      if (!callActive) {
+        lastActiveCaller = '';
+        lastMutedState = null;
+      }
       postCallEvent(callActive ? 'call_started' : 'call_ended');
+    }
+
+    if (callActive) {
+      var activeTitle = readActiveCallerTitle();
+      if (activeTitle && activeTitle !== lastActiveCaller) {
+        lastActiveCaller = activeTitle;
+        postCallEvent('active_caller', { callerTitle: activeTitle });
+      }
+      var muteBtn = findMuteButton();
+      var mutedNow = readButtonMuted(muteBtn);
+      if (mutedNow !== null && mutedNow !== lastMutedState) {
+        lastMutedState = mutedNow;
+        postCallEvent('mute_changed', { muted: mutedNow });
+      }
     }
 
     syncSweepTimer();
@@ -266,6 +318,8 @@
   function endCallOnUnload() {
     stopSweepTimer();
     activePcs.clear();
+    lastActiveCaller = '';
+    lastMutedState = null;
     if (incomingRinging) {
       incomingRinging = false;
       lastIncomingTitle = '';
@@ -318,5 +372,24 @@
       'gv-incoming-call button[aria-label*="Decline" i]',
       'button[aria-label*="Decline" i]',
     ]);
+  };
+
+  window.__gvoiceWvSetMuted = function (desiredMuted) {
+    var btn = findMuteButton();
+    if (!btn) return false;
+    var currentlyMuted = readButtonMuted(btn);
+    if (currentlyMuted === null || currentlyMuted !== !!desiredMuted) {
+      btn.click();
+      scheduleRecompute();
+    }
+    return true;
+  };
+
+  window.__gvoiceWvToggleMute = function () {
+    var btn = findMuteButton();
+    if (!btn) return false;
+    btn.click();
+    scheduleRecompute();
+    return true;
   };
 })();

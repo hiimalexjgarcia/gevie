@@ -27,7 +27,7 @@ internal object ShareIntents {
 
     fun copyToClipboard(context: Context, text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText("Google Voice Message", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Gevie Message", text))
     }
 
     fun openExternalUrl(context: Context, rawUrl: String) {

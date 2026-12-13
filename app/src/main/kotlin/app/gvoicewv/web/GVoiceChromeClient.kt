@@ -78,13 +78,13 @@ class GVoiceChromeClient(
                 if (handledOnce.compareAndSet(false, true)) {
                     when (OriginPolicy.classify(targetUrl)) {
                         OriginPolicy.Destination.VOICE_APP,
-                        OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA -> {
+                        OriginPolicy.Destination.AUTH_OR_INFRA -> {
                             onNavigateInApp(targetUrl)
                         }
 
                         OriginPolicy.Destination.EXTERNAL_BROWSER -> {
                             if (isUserGesture || req.hasGesture()) {
-                                onOpenExternalBrowser(OriginPolicy.unwrapGoogleRedirect(targetUrl))
+                                onOpenExternalBrowser(OriginPolicy.unwrapRedirect(targetUrl))
                             }
                         }
 

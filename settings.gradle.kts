@@ -24,5 +24,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "GVoiceWV"
+rootProject.name = "Gevie"
 include(":app")

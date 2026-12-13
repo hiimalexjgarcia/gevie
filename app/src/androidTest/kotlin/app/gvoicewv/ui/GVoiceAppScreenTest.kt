@@ -109,8 +109,8 @@ class GVoiceAppScreenTest {
             onQuickNavigate = { quickNavigatedUrl = it },
         )
 
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").performClick()
-        composeRule.onNodeWithText("GVoice WV Options").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Open Gevie options").performClick()
+        composeRule.onNodeWithText("Gevie Options").assertIsDisplayed()
         composeRule.onNodeWithText("Online").assertIsDisplayed()
 
         composeRule.onNodeWithText("Desktop").performClick()
@@ -122,7 +122,7 @@ class GVoiceAppScreenTest {
         composeRule.onNodeWithText("Calls").performClick()
         assertEquals("https://voice.google.com/u/0/calls", quickNavigatedUrl)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("GVoice WV Options").assertDoesNotExist()
+        composeRule.onNodeWithText("Gevie Options").assertDoesNotExist()
     }
 
     @Test
@@ -137,17 +137,17 @@ class GVoiceAppScreenTest {
             onOpenExternalBrowser = { openedExternalUrl = it },
         )
 
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").performClick()
+        composeRule.onNodeWithContentDescription("Open Gevie options").performClick()
         composeRule.onNodeWithText("Reload page").performScrollTo().performClick()
         assertEquals(1, reloadCount)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("GVoice WV Options").assertDoesNotExist()
+        composeRule.onNodeWithText("Gevie Options").assertDoesNotExist()
 
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").performClick()
+        composeRule.onNodeWithContentDescription("Open Gevie options").performClick()
         composeRule.onNodeWithText("Open in external browser").performScrollTo().performClick()
         assertEquals(activeUrl, openedExternalUrl)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("GVoice WV Options").assertDoesNotExist()
+        composeRule.onNodeWithText("Gevie Options").assertDoesNotExist()
     }
 
     @Test
@@ -165,7 +165,7 @@ class GVoiceAppScreenTest {
             onToggleBackgroundNotifications = { toggledBackgroundNotifications = it },
         )
 
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").performClick()
+        composeRule.onNodeWithContentDescription("Open Gevie options").performClick()
 
         composeRule.onNodeWithText("Background notifications").performScrollTo().performClick()
         assertEquals(false, toggledBackgroundNotifications)
@@ -176,7 +176,7 @@ class GVoiceAppScreenTest {
         composeRule.onNodeWithText("Unrestricted battery recommended").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, batterySettingsOpened)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("GVoice WV Options").assertDoesNotExist()
+        composeRule.onNodeWithText("Gevie Options").assertDoesNotExist()
     }
 
     @Test
@@ -187,8 +187,8 @@ class GVoiceAppScreenTest {
             ignoringBatteryOptimizations = true,
         )
 
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").performClick()
-        composeRule.onNodeWithText("GVoice WV Options").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Open Gevie options").performClick()
+        composeRule.onNodeWithText("Gevie Options").assertIsDisplayed()
         composeRule.onNodeWithText("Allow notifications").assertDoesNotExist()
         composeRule.onNodeWithText("Unrestricted battery recommended").assertDoesNotExist()
     }
@@ -201,7 +201,7 @@ class GVoiceAppScreenTest {
         )
 
         composeRule.onNodeWithText("Offline — waiting for network").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Open Gevie options").assertIsDisplayed()
     }
 
     @Test
@@ -220,13 +220,13 @@ class GVoiceAppScreenTest {
         composeRule.onNodeWithText(
             "No internet connection detected. The page will reload automatically when you are back online.",
         ).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Open Gevie options").assertDoesNotExist()
 
         composeRule.onNodeWithText("Retry").performClick()
         assertEquals(1, reloadCount)
 
         composeRule.onNodeWithText("Options").performClick()
-        composeRule.onNodeWithText("GVoice WV Options").assertIsDisplayed()
+        composeRule.onNodeWithText("Gevie Options").assertIsDisplayed()
         composeRule.onNodeWithText("Offline").assertIsDisplayed()
     }
 
@@ -247,7 +247,7 @@ class GVoiceAppScreenTest {
             onDismissAuthBanner = { dismissCount++ },
         )
 
-        composeRule.onNodeWithText("Google Sign-In blocked in embedded WebView").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign-In blocked in embedded WebView").assertIsDisplayed()
         composeRule.onNodeWithText(bannerMessage).assertIsDisplayed()
 
         composeRule.onNodeWithText("Open in external browser").performClick()
@@ -347,7 +347,7 @@ class GVoiceAppScreenTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").performClick()
+        composeRule.onNodeWithContentDescription("Open Gevie options").performClick()
         composeRule.onAllNodes(hasText("Notifications on · Active")).assertCountEquals(1)
         composeRule.onNodeWithText("Account 2").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -409,10 +409,10 @@ class GVoiceAppScreenTest {
         }
 
         val initialBounds = composeRule
-            .onNodeWithContentDescription("Open GVoice WV options")
+            .onNodeWithContentDescription("Open Gevie options")
             .getBoundsInRoot()
 
-        composeRule.onNodeWithContentDescription("Open GVoice WV options").performTouchInput {
+        composeRule.onNodeWithContentDescription("Open Gevie options").performTouchInput {
             swipe(
                 start = center,
                 end = Offset(center.x, center.y + 120.dp.toPx()),
@@ -426,7 +426,7 @@ class GVoiceAppScreenTest {
         assertTrue(persistedOffsetDp > WrapperSettings.DEFAULT_OPTIONS_BUTTON_OFFSET_DP)
 
         val draggedBounds = composeRule
-            .onNodeWithContentDescription("Open GVoice WV options")
+            .onNodeWithContentDescription("Open Gevie options")
             .getBoundsInRoot()
         assertTrue(draggedBounds.top > initialBounds.top)
 
@@ -434,7 +434,7 @@ class GVoiceAppScreenTest {
         composeRule.waitForIdle()
 
         val afterSwitchBounds = composeRule
-            .onNodeWithContentDescription("Open GVoice WV options")
+            .onNodeWithContentDescription("Open Gevie options")
             .getBoundsInRoot()
         assertEquals(draggedBounds.top.value, afterSwitchBounds.top.value, 0.5f)
     }
@@ -467,7 +467,7 @@ class GVoiceAppScreenTest {
         }
 
         val defaultTop = composeRule
-            .onNodeWithContentDescription("Open GVoice WV options")
+            .onNodeWithContentDescription("Open Gevie options")
             .getBoundsInRoot()
             .top
 
@@ -475,7 +475,7 @@ class GVoiceAppScreenTest {
         composeRule.waitForIdle()
 
         val updatedTop = composeRule
-            .onNodeWithContentDescription("Open GVoice WV options")
+            .onNodeWithContentDescription("Open Gevie options")
             .getBoundsInRoot()
             .top
 

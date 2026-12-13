@@ -4,9 +4,8 @@ import android.content.Context
 import android.os.PowerManager
 
 /**
- * Owns the proximity screen-off wake lock used while a call is active on the earpiece.
- * Acquires the lock when [CallAudioRoutePolicy] says the proximity sensor should turn the
- * screen off, and releases it otherwise. Callers are responsible for any surrounding lock.
+ * Owns the proximity screen-off wake lock used while a call or voicemail playback is active on
+ * the earpiece. Callers are responsible for any surrounding lock.
  */
 internal class ProximityWakeLockController(context: Context) {
 
@@ -15,7 +14,16 @@ internal class ProximityWakeLockController(context: Context) {
     private var proximityWakeLock: PowerManager.WakeLock? = null
 
     fun sync(callState: CallUiState) {
-        if (CallAudioRoutePolicy.shouldEnableProximityScreenOff(callState.isCallActive, callState.activeRoute)) {
+        syncEnabled(
+            CallAudioRoutePolicy.shouldEnableProximityScreenOff(
+                callState.isCallActive,
+                callState.activeRoute,
+            ),
+        )
+    }
+
+    fun syncEnabled(enabled: Boolean) {
+        if (enabled) {
             val pm = powerManager ?: return
             if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
             val wakeLock = proximityWakeLock ?: pm.newWakeLock(

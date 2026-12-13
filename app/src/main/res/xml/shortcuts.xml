@@ -35,4 +35,10 @@
             android:targetClass="app.gvoicewv.MainActivity"
             android:targetPackage="app.gvoicewv" />
     </shortcut>
+
+    <share-target android:targetClass="app.gvoicewv.MainActivity">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <category android:name="app.gvoicewv.category.TEXT_SHARE_TARGET" />
+    </share-target>
 </shortcuts>

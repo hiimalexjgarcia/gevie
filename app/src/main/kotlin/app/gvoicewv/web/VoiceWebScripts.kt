@@ -6,7 +6,7 @@ import app.gvoicewv.data.ThemeMode
 import org.json.JSONObject
 
 /**
- * Builds the CSS/JS snippets injected into the embedded Google Voice page and owns the
+ * Builds the CSS/JS snippets injected into the embedded web page and owns the
  * small amount of pure theme/asset logic shared by [SystemWebViewEngine] and the UI shell.
  *
  * Everything here is stateless: callers pass in the current [Context] or theme values and
@@ -34,6 +34,9 @@ internal object VoiceWebScripts {
         return "window.__gvoiceWvDesiredTheme={mode:$modeLiteral,dark:$effectiveDark};" +
             "window.__gvoiceWvApplyTheme?.($modeLiteral,$effectiveDark);"
     }
+
+    fun buildHighContrastJsCall(enabled: Boolean): String =
+        "window.__gvoiceWvHighContrast=$enabled;window.__gvoiceWvSetHighContrast?.($enabled);"
 
     fun loadAssetText(appContext: Context, assetPath: String): String =
         appContext.assets.open(assetPath).bufferedReader().use { it.readText() }

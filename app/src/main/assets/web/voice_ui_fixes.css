@@ -1,5 +1,5 @@
 /*
- * Origin-scoped UI fixes applied onto https://voice.google.com in both
+ * Origin-scoped UI fixes applied onto the configured voice web origin in both
  * Mobile and Desktop layout modes.
  *
  * Prevents <mat-sidenav>'s cdkTrapFocus auto-focus on the first tabbable
@@ -36,9 +36,30 @@ html[data-gvwv-theme="light"]:not(.gvDarkMode) body {
     color-scheme: light !important;
 }
 
-/* Hide OneGoogleBar 9-dot "Google apps" launcher in dedicated Google Voice wrapper */
+/* Hide top-bar 9-dot external apps launcher in dedicated Gevie wrapper */
 #gb #gbwa,
 #gbwa,
 #gb [data-ogsr-fb="true"] {
     display: none !important;
+}
+
+/* Optional High-Contrast accessibility boost */
+html[data-gvwv-high-contrast="true"] body,
+html[data-gvwv-high-contrast="true"] gv-thread-item,
+html[data-gvwv-high-contrast="true"] gv-text-message-item,
+html[data-gvwv-high-contrast="true"] gv-call-log-item-detail {
+    filter: contrast(1.18);
+}
+
+html[data-gvwv-high-contrast="true"] gv-text-message-item .content,
+html[data-gvwv-high-contrast="true"] gv-message-entry,
+html[data-gvwv-high-contrast="true"] gv-thread-item {
+    outline: 1px solid currentColor !important;
+    outline-offset: -1px;
+}
+
+html[data-gvwv-high-contrast="true"] button:focus-visible,
+html[data-gvwv-high-contrast="true"] [tabindex]:focus-visible {
+    outline: 2px solid #7c3aed !important;
+    outline-offset: 2px !important;
 }

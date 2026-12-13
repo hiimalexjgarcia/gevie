@@ -1,5 +1,6 @@
 package app.gvoicewv.notification
 
+import app.gvoicewv.call.extractDialablePhoneNumber
 import app.gvoicewv.web.FlatJsonParser
 
 enum class NotificationCategory {
@@ -16,6 +17,8 @@ sealed interface BridgeIncomingAction {
         val tag: String,
         val requireInteraction: Boolean,
         val category: NotificationCategory,
+        val isMissedCall: Boolean = false,
+        val phoneNumber: String? = null,
     ) : BridgeIncomingAction
 
     data class CloseNotification(
@@ -29,8 +32,8 @@ sealed interface BridgeIncomingAction {
 }
 
 /**
- * Pure-Kotlin parser and classifier for web notification messages received from
- * `https://voice.google.com`. Avoids `org.json.JSONObject` so unit tests run on plain JVM.
+ * Pure-Kotlin parser and classifier for web notification messages received from the voice web
+ * origin. Avoids `org.json.JSONObject` so unit tests run on plain JVM.
  */
 object NotificationBridgeParser {
     private const val MAX_PAYLOAD_LENGTH = 16_384
@@ -49,12 +52,14 @@ object NotificationBridgeParser {
                 if (notifKey.isBlank()) return null
 
                 val rawTitle = (fields["title"] as? String).orEmpty().trim()
-                val title = rawTitle.ifBlank { "Google Voice" }.take(MAX_TITLE_LENGTH)
+                val title = rawTitle.ifBlank { "Gevie" }.take(MAX_TITLE_LENGTH)
                 val body = (fields["body"] as? String).orEmpty().take(MAX_BODY_LENGTH)
                 val rawTag = (fields["tag"] as? String).orEmpty().trim()
                 val tag = rawTag.ifBlank { "gv:$notifKey" }.take(MAX_KEY_LENGTH)
                 val requireInteraction = fields["requireInteraction"] as? Boolean ?: false
                 val category = classifyCategory(title, body, requireInteraction)
+                val missedCall = isMissedCall(title, body, requireInteraction)
+                val phoneNumber = extractPhoneNumber(title, body)
 
                 BridgeIncomingAction.ShowNotification(
                     notifKey = notifKey,
@@ -63,6 +68,8 @@ object NotificationBridgeParser {
                     tag = tag,
                     requireInteraction = requireInteraction,
                     category = category,
+                    isMissedCall = missedCall,
+                    phoneNumber = phoneNumber,
                 )
             }
 
@@ -100,9 +107,23 @@ object NotificationBridgeParser {
             requireInteraction ||
                 title.startsWith("Call ", ignoreCase = true) ||
                 body.equals("Missed call", ignoreCase = true) ||
-                body.equals("Incoming call", ignoreCase = true) -> NotificationCategory.CALLS
+                body.equals("Incoming call", ignoreCase = true) ||
+                isMissedCall(title, body, requireInteraction) -> NotificationCategory.CALLS
             else -> NotificationCategory.MESSAGES
         }
+
+    fun isMissedCall(
+        title: String,
+        body: String,
+        requireInteraction: Boolean,
+    ): Boolean {
+        if (requireInteraction) return false
+        return body.contains("missed call", ignoreCase = true) ||
+            title.contains("missed call", ignoreCase = true)
+    }
+
+    fun extractPhoneNumber(title: String, body: String): String? =
+        extractDialablePhoneNumber(title, body)
 
     fun fallbackUrlFor(categoryName: String?): String =
         when (categoryName) {

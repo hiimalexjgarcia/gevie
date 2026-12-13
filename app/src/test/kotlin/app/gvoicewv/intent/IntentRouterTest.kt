@@ -1,5 +1,6 @@
 package app.gvoicewv.intent
 
+import android.content.Intent
 import app.gvoicewv.web.OriginPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -8,7 +9,7 @@ import org.junit.Test
 class IntentRouterTest {
 
     @Test
-    fun `dial tel intent normalizes number and builds google voice call url`() {
+    fun `dial tel intent normalizes number and builds call url`() {
         val route = IntentRouter.route(
             action = IntentRouter.ACTION_DIAL,
             dataUri = "tel:+1 (555) 123-4567",
@@ -95,7 +96,7 @@ class IntentRouterTest {
     }
 
     @Test
-    fun `launcher shortcut actions route directly to google voice sections`() {
+    fun `launcher shortcut actions route directly to app sections`() {
         assertEquals(
             InboundRoute.OpenSection("https://voice.google.com/u/0/calls"),
             IntentRouter.route(IntentRouter.ACTION_SHORTCUT_CALLS, null, null),
@@ -107,6 +108,65 @@ class IntentRouterTest {
         assertEquals(
             InboundRoute.OpenSection("https://voice.google.com/u/0/voicemail"),
             IntentRouter.route(IntentRouter.ACTION_SHORTCUT_VOICEMAIL, null, null),
+        )
+    }
+
+    @Test
+    fun `ACTION_CALL routes through dialer pipeline`() {
+        assertEquals(
+            InboundRoute.Dial(
+                phoneNumber = "+16505550100",
+                targetUrl = "https://voice.google.com/u/0/calls?a=nc,%2B16505550100",
+            ),
+            IntentRouter.route(Intent.ACTION_CALL, "tel:+16505550100", null),
+        )
+    }
+
+    @Test
+    fun `VIEW voice web links open in app and third-party URLs fall back to default`() {
+        assertEquals(
+            InboundRoute.OpenSection("https://voice.google.com/u/0/messages"),
+            IntentRouter.route(Intent.ACTION_VIEW, "https://voice.google.com/u/0/messages", null),
+        )
+        assertEquals(
+            InboundRoute.Default,
+            IntentRouter.route(Intent.ACTION_VIEW, "https://example.com/messages", null),
+        )
+    }
+
+    @Test
+    fun `SEND and SEND_MULTIPLE with shared media route to ComposeMessage with hasSharedMedia`() {
+        assertEquals(
+            InboundRoute.ComposeMessage(
+                recipient = null,
+                body = "Check photo",
+                targetUrl = "https://voice.google.com/u/0/messages",
+                clipboardPrefill = "Check photo",
+                hasSharedMedia = true,
+            ),
+            IntentRouter.route(Intent.ACTION_SEND, null, "Check photo", sharedMediaCount = 1),
+        )
+        assertEquals(
+            InboundRoute.ComposeMessage(
+                recipient = null,
+                body = null,
+                targetUrl = "https://voice.google.com/u/0/messages",
+                clipboardPrefill = null,
+                hasSharedMedia = true,
+            ),
+            IntentRouter.route(Intent.ACTION_SEND_MULTIPLE, null, null, sharedMediaCount = 2),
+        )
+    }
+
+    @Test
+    fun `new call and new message shortcuts route to calls and messages`() {
+        assertEquals(
+            InboundRoute.OpenSection("https://voice.google.com/u/0/calls"),
+            IntentRouter.route(IntentRouter.ACTION_SHORTCUT_NEW_CALL, null, null),
+        )
+        assertEquals(
+            InboundRoute.OpenSection("https://voice.google.com/u/0/messages"),
+            IntentRouter.route(IntentRouter.ACTION_SHORTCUT_NEW_MESSAGE, null, null),
         )
     }
 }
