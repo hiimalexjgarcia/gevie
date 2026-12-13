@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="wearable_quick_replies">
+        <item>Thanks</item>
+        <item>On my way</item>
+        <item>Let me get back to you later</item>
+        <item>Yes</item>
+        <item>No</item>
+        <item>:)</item>
+    </string-array>
+</resources>

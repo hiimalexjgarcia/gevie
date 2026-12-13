@@ -24,6 +24,7 @@ import androidx.webkit.WebViewFeature
 import app.gvoicewv.call.CallBridgeAction
 import app.gvoicewv.call.CallBridgeParser
 import app.gvoicewv.call.CallSessionCoordinator
+import app.gvoicewv.call.VoicemailAudioCoordinator
 import app.gvoicewv.data.LayoutMode
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.download.DownloadBridgeParser
@@ -70,6 +71,7 @@ class SystemWebViewEngine(
     private var currentLayoutMode: LayoutMode? = null
     private var currentThemeMode: ThemeMode = ThemeMode.SYSTEM
     private var currentEffectiveDark: Boolean = VoiceWebScripts.isNightModeActive(context)
+    private var currentHighContrast: Boolean = false
     private var isAppForeground: Boolean = true
     private var isDestroyed = false
 
@@ -156,6 +158,7 @@ class SystemWebViewEngine(
                             notifPerm = NotificationHelper.jsPermissionState(appContext),
                             micPerm = micPermissionJsState(),
                             isAppForeground = isAppForeground,
+                            highContrast = currentHighContrast,
                         )
                     }
                 },
@@ -183,10 +186,12 @@ class SystemWebViewEngine(
             notifPerm = NotificationHelper.jsPermissionState(appContext),
             micPerm = micPermissionJsState(),
             isAppForeground = isAppForeground,
+            highContrast = currentHighContrast,
         )
         registerVoiceBridge(view, JS_BRIDGE_NAME, ::onBridgePostMessage)
         registerVoiceBridge(view, JS_DOWNLOAD_BRIDGE_NAME) { payload, _ -> onDownloadBridgePostMessage(payload) }
         registerVoiceBridge(view, JS_CALL_BRIDGE_NAME) { payload, _ -> onCallBridgePostMessage(payload) }
+        registerVoiceBridge(view, JS_VOICEMAIL_AUDIO_BRIDGE_NAME) { payload, _ -> onVoicemailAudioBridgePostMessage(payload) }
 
         bindProfile(view)
         cookieManager().apply {
@@ -201,7 +206,7 @@ class SystemWebViewEngine(
         if (isDestroyed) return
         val dest = OriginPolicy.classify(url)
         if (dest != OriginPolicy.Destination.VOICE_APP &&
-            dest != OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA
+            dest != OriginPolicy.Destination.AUTH_OR_INFRA
         ) {
             return
         }
@@ -252,9 +257,24 @@ class SystemWebViewEngine(
         scripts.applyDarkSettings(webView.settings, effectiveDark)
 
         if (changed) {
-            scripts.updateTheme(webView, themeMode, effectiveDark)
+            scripts.updateTheme(webView, themeMode, effectiveDark, currentHighContrast)
         }
         evaluateOnVoice(VoiceWebScripts.buildThemeApplyJsCall(themeMode, effectiveDark))
+    }
+
+    fun setHighContrast(enabled: Boolean) {
+        if (isDestroyed) return
+        val changed = currentHighContrast != enabled
+        currentHighContrast = enabled
+        if (changed) {
+            scripts.setHighContrast(
+                webView = webView,
+                enabled = enabled,
+                themeMode = currentThemeMode,
+                effectiveDark = currentEffectiveDark,
+                applyToLivePage = isOnVoiceOrigin(),
+            )
+        }
     }
 
     override fun dismissAuthBlockedBanner() {
@@ -361,12 +381,14 @@ class SystemWebViewEngine(
         denyAndClearAudioPermissionRequests()
         CallSessionCoordinator.onIncomingCallEnded(appContext, accountId)
         CallSessionCoordinator.onCallEnded(appContext, accountId)
+        VoicemailAudioCoordinator.stopIfPlaying(appContext)
         mediaDownloadManager.close()
         scripts.clear()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.removeWebMessageListener(webView, JS_BRIDGE_NAME)
             WebViewCompat.removeWebMessageListener(webView, JS_DOWNLOAD_BRIDGE_NAME)
             WebViewCompat.removeWebMessageListener(webView, JS_CALL_BRIDGE_NAME)
+            WebViewCompat.removeWebMessageListener(webView, JS_VOICEMAIL_AUDIO_BRIDGE_NAME)
         }
         backgroundWindow.detach(webView)
         (webView.parent as? ViewGroup)?.removeView(webView)
@@ -396,6 +418,10 @@ class SystemWebViewEngine(
 
     fun declineIncomingCall(onResult: (Boolean) -> Unit = {}) {
         evaluateVoiceBooleanJs("window.__gvoiceWvDeclineIncomingCall?.();", onResult)
+    }
+
+    fun setCallMuted(muted: Boolean, onResult: (Boolean) -> Unit = {}) {
+        evaluateVoiceBooleanJs("window.__gvoiceWvSetMuted?.($muted);", onResult)
     }
 
     private fun evaluateVoiceBooleanJs(expression: String, onResult: (Boolean) -> Unit) {
@@ -435,7 +461,7 @@ class SystemWebViewEngine(
 
     /**
      * Pushes Android's `RECORD_AUDIO` grant state into both the document-start
-     * polyfill script and the live Google Voice page so `navigator.permissions.query`
+     * polyfill script and the live web app page so `navigator.permissions.query`
      * reflects `"granted"` once granted in the host app.
      */
     fun syncMicrophonePermission() {
@@ -461,6 +487,37 @@ class SystemWebViewEngine(
         if (!dispatched) {
             loadUrl(fallbackUrl)
         }
+    }
+
+    fun replyToNotification(notifKey: String?, replyText: String) {
+        if (isDestroyed || replyText.isBlank()) return
+        val escapedKey = JSONObject.quote(notifKey.orEmpty())
+        val escapedReply = JSONObject.quote(replyText)
+        evaluateOnVoice("window.__gvoiceWvReplyToNotification?.($escapedKey, $escapedReply);")
+    }
+
+    fun markNotificationRead(notifKey: String?) {
+        if (isDestroyed || notifKey.isNullOrBlank()) return
+        val escapedKey = JSONObject.quote(notifKey)
+        evaluateOnVoice("window.__gvoiceWvMarkNotificationRead?.($escapedKey);")
+    }
+
+    fun closeWebNotification(notifKey: String?) {
+        if (isDestroyed || notifKey.isNullOrBlank()) return
+        val escapedKey = JSONObject.quote(notifKey)
+        evaluateOnVoice("window.__gvoiceWvCloseNotification?.($escapedKey);")
+    }
+
+    fun prefillComposeText(text: String) {
+        if (isDestroyed || text.isBlank()) return
+        val escaped = JSONObject.quote(text)
+        evaluateOnVoice("window.__gvoiceWvPrefillCompose?.($escaped);")
+    }
+
+    fun stageSharedMedia(filesJson: String) {
+        if (isDestroyed || filesJson.isBlank()) return
+        val escaped = JSONObject.quote(filesJson)
+        evaluateOnVoice("window.__gvoiceWvAttachSharedFiles?.($escaped);")
     }
 
     private fun isOnVoiceOrigin(): Boolean =
@@ -563,7 +620,21 @@ class SystemWebViewEngine(
                 )
             }
             CallBridgeAction.IncomingCallEnded -> CallSessionCoordinator.onIncomingCallEnded(appContext, accountId)
+            is CallBridgeAction.MuteStateChanged -> {
+                CallSessionCoordinator.onWebMuteStateChanged(appContext, accountId, action.muted)
+            }
+            is CallBridgeAction.OutgoingCallerUpdated -> {
+                CallSessionCoordinator.onOutgoingCallerUpdated(appContext, accountId, action.callerTitle)
+            }
             null -> Unit
+        }
+    }
+
+    private fun onVoicemailAudioBridgePostMessage(payload: String) {
+        val fields = FlatJsonParser.parseObject(payload) ?: return
+        when (fields["type"] as? String) {
+            "playback_started" -> VoicemailAudioCoordinator.onPlaybackStarted(appContext)
+            "playback_stopped" -> VoicemailAudioCoordinator.onPlaybackStopped(appContext)
         }
     }
 
@@ -611,5 +682,6 @@ class SystemWebViewEngine(
         private const val JS_BRIDGE_NAME = "GVoiceNativeBridge"
         private const val JS_DOWNLOAD_BRIDGE_NAME = "GVoiceDownloadBridge"
         private const val JS_CALL_BRIDGE_NAME = "GVoiceCallBridge"
+        private const val JS_VOICEMAIL_AUDIO_BRIDGE_NAME = "GVoiceVoicemailAudioBridge"
     }
 }

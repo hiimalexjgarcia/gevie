@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
- * Classifies outbound and inbound navigation URLs so Google Voice and Google Auth
+ * Classifies outbound and inbound navigation URLs so the web app and required auth endpoints
  * remain inside the embedded engine while third-party links and system schemes stay isolated.
  */
 object OriginPolicy {
@@ -16,7 +16,7 @@ object OriginPolicy {
 
     enum class Destination {
         VOICE_APP,
-        GOOGLE_AUTH_OR_INFRA,
+        AUTH_OR_INFRA,
         EXTERNAL_BROWSER,
         SYSTEM_INTENT,
         BLOCKED,
@@ -26,7 +26,7 @@ object OriginPolicy {
 
     private val BLOCKED_SCHEMES = setOf("javascript", "file", "content", "intent", "data", "about", "market")
 
-    private val GOOGLE_AUTH_INFRA_HOSTS = setOf(
+    private val AUTH_INFRA_HOSTS = setOf(
         "accounts.google.com",
         "myaccount.google.com",
         "gds.google.com",
@@ -61,7 +61,7 @@ object OriginPolicy {
         val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return Destination.BLOCKED
 
         if (schemePrefix == "http") {
-            return if (isProtectedGoogleDomain(host)) {
+            return if (isProtectedDomain(host)) {
                 Destination.BLOCKED
             } else {
                 Destination.EXTERNAL_BROWSER
@@ -76,7 +76,7 @@ object OriginPolicy {
                     path.startsWith("/accounts") ||
                     path.startsWith("/signin")
                 ) {
-                    Destination.GOOGLE_AUTH_OR_INFRA
+                    Destination.AUTH_OR_INFRA
                 } else {
                     Destination.EXTERNAL_BROWSER
                 }
@@ -86,27 +86,27 @@ object OriginPolicy {
                 if (path.startsWith("/store")) {
                     Destination.EXTERNAL_BROWSER
                 } else {
-                    Destination.GOOGLE_AUTH_OR_INFRA
+                    Destination.AUTH_OR_INFRA
                 }
             }
             host == "workspace.google.com" -> {
                 val path = uri.rawPath.orEmpty().lowercase(Locale.ROOT)
                 if (path.contains("/products/voice") || path.startsWith("/signup/voice")) {
-                    Destination.GOOGLE_AUTH_OR_INFRA
+                    Destination.AUTH_OR_INFRA
                 } else {
                     Destination.EXTERNAL_BROWSER
                 }
             }
-            host in GOOGLE_AUTH_INFRA_HOSTS -> Destination.GOOGLE_AUTH_OR_INFRA
+            host in AUTH_INFRA_HOSTS -> Destination.AUTH_OR_INFRA
             else -> Destination.EXTERNAL_BROWSER
         }
     }
 
     /**
-     * Unwraps Google outbound link wrappers (`https://www.google.com/url?q=...`) so external
-     * links open directly at their target URL while rejecting smuggled non-HTTP(S) schemes.
+     * Unwraps outbound redirector links (`/url?q=...`) so external links open directly at their
+     * target URL while rejecting smuggled non-HTTP(S) schemes.
      */
-    fun unwrapGoogleRedirect(rawUrl: String): String {
+    fun unwrapRedirect(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         val uri = parseHttpUri(trimmed) ?: return rawUrl
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
@@ -178,10 +178,10 @@ object OriginPolicy {
     }
 
     /**
-     * Detects Google Sign-In embedded WebView blocks (403 disallowed_useragent / signin rejected)
+     * Detects embedded WebView auth blocks (403 disallowed_useragent / signin rejected)
      * so the UI can surface an external-browser fallback banner.
      */
-    fun isGoogleAuthRejection(rawUrl: String?, statusCode: Int? = null): Boolean {
+    fun isAuthRejection(rawUrl: String?, statusCode: Int? = null): Boolean {
         val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isEmpty()) return false
         val uri = parseHttpUri(trimmed) ?: return false
@@ -189,7 +189,7 @@ object OriginPolicy {
 
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         val lowerUrl = trimmed.lowercase(Locale.ROOT)
-        if (lowerUrl.contains("disallowed_useragent") && isProtectedGoogleDomain(host)) {
+        if (lowerUrl.contains("disallowed_useragent") && isProtectedDomain(host)) {
             return true
         }
 
@@ -202,7 +202,7 @@ object OriginPolicy {
         return false
     }
 
-    private fun isProtectedGoogleDomain(host: String): Boolean =
+    private fun isProtectedDomain(host: String): Boolean =
         host == "google.com" ||
             host.endsWith(".google.com") ||
             host.endsWith(".gstatic.com") ||
@@ -211,16 +211,16 @@ object OriginPolicy {
             host == "ogs.youtube.com"
 
     /**
-     * Returns true only for HTTPS URLs hosted on protected Google domains where attaching
+     * Returns true only for HTTPS URLs hosted on protected first-party domains where attaching
      * WebView session cookies to an authenticated download request is appropriate.
      */
-    fun shouldAttachGoogleCookies(rawUrl: String?): Boolean {
+    fun shouldAttachSessionCookies(rawUrl: String?): Boolean {
         val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isEmpty()) return false
         val uri = parseHttpUri(trimmed) ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return false
-        return isProtectedGoogleDomain(host)
+        return isProtectedDomain(host)
     }
 
     private fun extractScheme(rawUrl: String): String? {

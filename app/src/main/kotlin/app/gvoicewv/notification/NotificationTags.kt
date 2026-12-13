@@ -1,7 +1,7 @@
 package app.gvoicewv.notification
 
 /**
- * Namespaces a Google Voice web-notification tag with its owning account so two accounts that
+ * Namespaces a web-notification tag with its owning account so two accounts that
  * happen to use the same tag cannot cancel or replace each other's notifications. A null/blank
  * account id (legacy single-account path) leaves the tag untouched.
  */

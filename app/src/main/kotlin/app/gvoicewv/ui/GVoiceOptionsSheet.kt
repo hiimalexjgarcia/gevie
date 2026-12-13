@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.gvoicewv.R
 import app.gvoicewv.account.Account
+import app.gvoicewv.data.CallRedirectionMode
 import app.gvoicewv.data.LayoutMode
 import app.gvoicewv.data.ThemeMode
 import app.gvoicewv.data.WrapperSettings
@@ -193,6 +194,14 @@ internal fun OptionsBottomSheetContent(
     onQuickNavigate: (String) -> Unit,
     onReload: () -> Unit,
     onOpenExternalBrowser: () -> Unit,
+    callRedirectionSupported: Boolean = false,
+    callRedirectionRoleHeld: Boolean = false,
+    onToggleHighContrast: (Boolean) -> Unit = {},
+    onToggleBubbles: (Boolean) -> Unit = {},
+    onToggleContactEnrichment: (Boolean) -> Unit = {},
+    onSelectCallRedirectionMode: (CallRedirectionMode) -> Unit = {},
+    onRequestCallRedirectionRole: () -> Unit = {},
+    onOpenNotificationChannels: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -401,6 +410,102 @@ internal fun OptionsBottomSheetContent(
                         .fillMaxWidth()
                         .clickable(onClick = onOpenOverlaySettings),
                 )
+            }
+            if (notificationsAllowed) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.manage_notification_channels_title)) },
+                    supportingContent = { Text(stringResource(R.string.manage_notification_channels_subtitle)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenNotificationChannels),
+                )
+            }
+        }
+
+        Column(modifier = Modifier.padding(top = 8.dp)) {
+            Text(
+                text = stringResource(R.string.native_integrations_section_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.high_contrast_title)) },
+                supportingContent = { Text(stringResource(R.string.high_contrast_subtitle)) },
+                trailingContent = {
+                    Switch(
+                        checked = settings.highContrast,
+                        onCheckedChange = onToggleHighContrast,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleHighContrast(!settings.highContrast) },
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.bubbles_enabled_title)) },
+                supportingContent = { Text(stringResource(R.string.bubbles_enabled_subtitle)) },
+                trailingContent = {
+                    Switch(
+                        checked = settings.bubblesEnabled,
+                        onCheckedChange = onToggleBubbles,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleBubbles(!settings.bubblesEnabled) },
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.contact_enrichment_title)) },
+                supportingContent = { Text(stringResource(R.string.contact_enrichment_subtitle)) },
+                trailingContent = {
+                    Switch(
+                        checked = settings.contactEnrichmentEnabled,
+                        onCheckedChange = onToggleContactEnrichment,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleContactEnrichment(!settings.contactEnrichmentEnabled) },
+            )
+            if (callRedirectionSupported) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.call_redirection_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val redirectionOptions = listOf(
+                        CallRedirectionMode.OFF to stringResource(R.string.call_redirection_off),
+                        CallRedirectionMode.ALL_CALLS to stringResource(R.string.call_redirection_all),
+                        CallRedirectionMode.INTERNATIONAL_ONLY to stringResource(R.string.call_redirection_intl),
+                        CallRedirectionMode.ASK_EVERY_TIME to stringResource(R.string.call_redirection_ask),
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        redirectionOptions.forEachIndexed { index, (mode, label) ->
+                            SegmentedButton(
+                                selected = settings.callRedirectionMode == mode,
+                                onClick = { onSelectCallRedirectionMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = redirectionOptions.size,
+                                ),
+                            ) {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
+                if (settings.callRedirectionMode != CallRedirectionMode.OFF && !callRedirectionRoleHeld) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.call_redirection_role_title)) },
+                        supportingContent = { Text(stringResource(R.string.call_redirection_role_subtitle)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onRequestCallRedirectionRole),
+                    )
+                }
             }
         }
 

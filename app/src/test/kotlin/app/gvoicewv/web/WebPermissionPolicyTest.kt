@@ -7,7 +7,7 @@ import org.junit.Test
 class WebPermissionPolicyTest {
 
     @Test
-    fun `audio capture is granted only for voice google com origin`() {
+    fun `audio capture is granted only for voice web origin`() {
         val allowed = WebPermissionPolicy.filterGrantableResources(
             origin = "https://voice.google.com/",
             requestedResources = listOf(WebPermissionPolicy.RESOURCE_AUDIO_CAPTURE),

@@ -9,7 +9,7 @@ import app.gvoicewv.download.DownloadEvent
 
 /**
  * Process-scoped entry point to the app's single [AccountSessionManager]. One [SystemWebViewEngine]
- * runs per Google account (each on its own isolated WebKit profile); the manager decides which
+ * runs per account (each on its own isolated WebKit profile); the manager decides which
  * account is active and keeps every session warm across Activity lifecycle changes.
  */
 @SuppressLint("StaticFieldLeak")
@@ -63,6 +63,27 @@ object WebEngineHost {
     fun declineIncomingCall(accountId: String? = null, onResult: (Boolean) -> Unit = {}) {
         val engine = manager?.existingEngine(accountId)
         if (engine != null) engine.declineIncomingCall(onResult) else onResult(false)
+    }
+
+    /** Routes call mute/unmute to [accountId]'s engine, or the active engine when null. */
+    fun setCallMuted(accountId: String? = null, muted: Boolean, onResult: (Boolean) -> Unit = {}) {
+        val engine = manager?.existingEngine(accountId)
+        if (engine != null) engine.setCallMuted(muted, onResult) else onResult(false)
+    }
+
+    /** Sends an inline notification reply through [accountId]'s live WebView. */
+    fun replyToNotification(accountId: String?, notifKey: String?, replyText: String) {
+        manager?.existingEngine(accountId)?.replyToNotification(notifKey, replyText)
+    }
+
+    /** Marks a web notification's thread as read in [accountId]'s live WebView. */
+    fun markNotificationRead(accountId: String?, notifKey: String?) {
+        manager?.existingEngine(accountId)?.markNotificationRead(notifKey)
+    }
+
+    /** Closes a web notification in [accountId]'s live WebView when dismissed from the shade. */
+    fun closeWebNotification(accountId: String?, notifKey: String?) {
+        manager?.existingEngine(accountId)?.closeWebNotification(notifKey)
     }
 
     fun detach(activity: ComponentActivity, keepAliveInBackground: Boolean) {

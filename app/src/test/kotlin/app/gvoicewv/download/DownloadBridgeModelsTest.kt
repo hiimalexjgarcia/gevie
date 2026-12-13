@@ -82,7 +82,7 @@ class DownloadBridgeModelsTest {
         )
 
         assertEquals(
-            "gvoice-download.mp3",
+            "gevie-download.mp3",
             DownloadFilenameResolver.resolve(
                 url = "https://voice.google.com/u/0/download",
                 contentDisposition = null,
@@ -102,7 +102,7 @@ class DownloadBridgeModelsTest {
             DownloadFilenameResolver.sanitizeFileName("msg:1*2?.png", "image/png"),
         )
         assertEquals(
-            "gvoice-download.wav",
+            "gevie-download.wav",
             DownloadFilenameResolver.sanitizeFileName("...", "audio/wav"),
         )
 

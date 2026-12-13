@@ -1,7 +1,7 @@
 /*
  * Origin-scoped Notification and navigator.permissions polyfill bridged over
  * window.GVoiceNativeBridge, plus a context-scoped hook on ClientFlags so
- * Google Voice's notifications (genDepth > 0), incoming-call notification
+ * web notifications (genDepth > 0), incoming-call notification
  * bootstrap (!document.querySelector('gv-global-styles')), call sidebar mounting
  * (computedDepth > 0), and WebRTC VoIP capability/registration (isRxjsVoipCheck())
  * are not blocked by "mobileclient" while synchronous mobile UI layout checks
@@ -199,6 +199,116 @@
     } catch (_) {
       return false;
     }
+  };
+
+  window.__gvoiceWvCloseNotification = function (notifKey) {
+    var instance = notifKey ? activeMap[notifKey] : null;
+    if (!instance) return false;
+    delete activeMap[notifKey];
+    try {
+      instance.dispatchEvent(createSimpleEvent('close'));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  window.__gvoiceWvMarkNotificationRead = function (notifKey) {
+    return window.__gvoiceWvDispatchNotificationClick(notifKey);
+  };
+
+  var replyPollTimer = null;
+
+  function findVisibleMessageComposer() {
+    var selectors = [
+      'gv-message-entry textarea',
+      'textarea[gv-test-id*="message" i]',
+      'textarea[aria-label*="message" i]',
+      'textarea[placeholder*="message" i]',
+      'gv-conversation textarea',
+    ];
+    for (var i = 0; i < selectors.length; i++) {
+      var list = document.querySelectorAll(selectors[i]);
+      for (var j = 0; j < list.length; j++) {
+        var el = list[j];
+        if (!el.disabled && (el.offsetParent !== null || (el.getClientRects && el.getClientRects().length > 0))) {
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  function findVisibleSendButton() {
+    var selectors = [
+      'gv-message-entry button[aria-label*="Send" i]',
+      'button[gv-test-id="send_message_button"]',
+      'button[aria-label*="Send message" i]',
+      'button[aria-label="Send"]',
+    ];
+    for (var i = 0; i < selectors.length; i++) {
+      var list = document.querySelectorAll(selectors[i]);
+      for (var j = 0; j < list.length; j++) {
+        var btn = list[j];
+        if (!btn.disabled && (btn.offsetParent !== null || (btn.getClientRects && btn.getClientRects().length > 0))) {
+          return btn;
+        }
+      }
+    }
+    return null;
+  }
+
+  function setTextareaValueAndSend(textarea, text) {
+    try {
+      var desc =
+        typeof HTMLTextAreaElement !== 'undefined' &&
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+      if (desc && typeof desc.set === 'function') {
+        desc.set.call(textarea, text);
+      } else {
+        textarea.value = text;
+      }
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      textarea.dispatchEvent(new Event('change', { bubbles: true }));
+      setTimeout(function () {
+        var sendBtn = findVisibleSendButton();
+        if (sendBtn) {
+          sendBtn.click();
+        }
+      }, 80);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  window.__gvoiceWvReplyToNotification = function (notifKey, replyText) {
+    if (typeof replyText !== 'string' || !replyText.trim()) return false;
+    var cleanReply = replyText.trim();
+    if (replyPollTimer !== null) {
+      clearTimeout(replyPollTimer);
+      replyPollTimer = null;
+    }
+    if (notifKey) {
+      window.__gvoiceWvDispatchNotificationClick(notifKey);
+    }
+    var attempts = 0;
+    function pollAndSend() {
+      var composer = findVisibleMessageComposer();
+      if (composer) {
+        replyPollTimer = null;
+        setTextareaValueAndSend(composer, cleanReply);
+        return;
+      }
+      attempts++;
+      if (attempts < 14) {
+        replyPollTimer = setTimeout(pollAndSend, 200);
+      } else {
+        replyPollTimer = null;
+      }
+    }
+    replyPollTimer = setTimeout(pollAndSend, 120);
+    return true;
   };
 
   function setupBridgeIncomingListener() {

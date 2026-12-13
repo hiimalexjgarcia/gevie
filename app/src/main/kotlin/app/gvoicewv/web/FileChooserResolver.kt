@@ -84,6 +84,17 @@ object FileChooserResolver {
         return FileChooserSpec.GenericContent(mimeType = mimeType, allowMultiple = allowMultiple)
     }
 
+    fun supportsCameraCapture(spec: FileChooserSpec): Boolean =
+        when (spec) {
+            is FileChooserSpec.VisualMedia -> {
+                spec.filter == VisualMediaFilter.IMAGE_ONLY ||
+                    spec.filter == VisualMediaFilter.IMAGE_AND_VIDEO
+            }
+            is FileChooserSpec.GenericContent -> {
+                spec.mimeType == "*/*" || spec.mimeType.startsWith("image/")
+            }
+        }
+
     private fun isValidMimeType(candidate: String): Boolean {
         val slashIdx = candidate.indexOf('/')
         return slashIdx > 0 && slashIdx < candidate.length - 1

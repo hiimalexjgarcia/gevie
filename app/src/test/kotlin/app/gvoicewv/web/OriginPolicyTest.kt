@@ -8,7 +8,7 @@ import org.junit.Test
 class OriginPolicyTest {
 
     @Test
-    fun `voice google com urls stay in VOICE_APP`() {
+    fun `voice web origin urls stay in VOICE_APP`() {
         assertEquals("https://voice.google.com/landing", OriginPolicy.VOICE_HOME_URL)
         assertEquals(OriginPolicy.Destination.VOICE_APP, OriginPolicy.classify("https://voice.google.com"))
         assertEquals(OriginPolicy.Destination.VOICE_APP, OriginPolicy.classify("https://voice.google.com/"))
@@ -23,29 +23,29 @@ class OriginPolicyTest {
     }
 
     @Test
-    fun `google auth and infra hosts stay inside embedded engine`() {
+    fun `auth and infra hosts stay inside embedded engine`() {
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://accounts.google.com/v3/signin/identifier"),
         )
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://myaccount.google.com/security"),
         )
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://ssl.gstatic.com/accounts/ui/logo.png"),
         )
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://play.google.com/log?format=json"),
         )
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://workspace.google.com/products/voice/"),
         )
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://workspace.google.com/intl/en_us/products/voice/"),
         )
     }
@@ -80,7 +80,7 @@ class OriginPolicyTest {
     }
 
     @Test
-    fun `dangerous schemes and cleartext google urls are BLOCKED`() {
+    fun `dangerous schemes and cleartext protected urls are BLOCKED`() {
         assertEquals(OriginPolicy.Destination.BLOCKED, OriginPolicy.classify("javascript:alert(1)"))
         assertEquals(OriginPolicy.Destination.BLOCKED, OriginPolicy.classify("file:///etc/passwd"))
         assertEquals(OriginPolicy.Destination.BLOCKED, OriginPolicy.classify("content://com.example/provider"))
@@ -92,26 +92,26 @@ class OriginPolicyTest {
     }
 
     @Test
-    fun `google auth rejection signals are accurately detected`() {
-        assertTrue(OriginPolicy.isGoogleAuthRejection("https://accounts.google.com/v3/signin/identifier", statusCode = 403))
-        assertTrue(OriginPolicy.isGoogleAuthRejection("https://accounts.google.com/signin/rejected?dsh=123"))
+    fun `auth rejection signals are accurately detected`() {
+        assertTrue(OriginPolicy.isAuthRejection("https://accounts.google.com/v3/signin/identifier", statusCode = 403))
+        assertTrue(OriginPolicy.isAuthRejection("https://accounts.google.com/signin/rejected?dsh=123"))
         assertTrue(
-            OriginPolicy.isGoogleAuthRejection(
+            OriginPolicy.isAuthRejection(
                 "https://accounts.google.com/ServiceLogin?error=disallowed_useragent",
             ),
         )
-        assertFalse(OriginPolicy.isGoogleAuthRejection("https://accounts.google.com/v3/signin/identifier", statusCode = 200))
-        assertFalse(OriginPolicy.isGoogleAuthRejection("https://voice.google.com/u/0/messages", statusCode = 403))
+        assertFalse(OriginPolicy.isAuthRejection("https://accounts.google.com/v3/signin/identifier", statusCode = 200))
+        assertFalse(OriginPolicy.isAuthRejection("https://voice.google.com/u/0/messages", statusCode = 403))
     }
 
     @Test
-    fun `www google com only allows auth and recaptcha paths inside engine`() {
+    fun `main auth portal host only allows auth and recaptcha paths inside engine`() {
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://www.google.com/recaptcha/api2/anchor"),
         )
         assertEquals(
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA,
+            OriginPolicy.Destination.AUTH_OR_INFRA,
             OriginPolicy.classify("https://www.google.com/accounts/SetOSID"),
         )
         assertEquals(
@@ -137,19 +137,19 @@ class OriginPolicyTest {
     }
 
     @Test
-    fun `unwrapGoogleRedirect decodes safe http targets and rejects smuggled schemes`() {
+    fun `unwrapRedirect decodes safe http targets and rejects smuggled schemes`() {
         assertEquals(
             "https://example.com/path?a=1",
-            OriginPolicy.unwrapGoogleRedirect(
+            OriginPolicy.unwrapRedirect(
                 "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fpath%3Fa%3D1&sa=D",
             ),
         )
         assertEquals(
             "https://example.com/unchanged",
-            OriginPolicy.unwrapGoogleRedirect("https://example.com/unchanged"),
+            OriginPolicy.unwrapRedirect("https://example.com/unchanged"),
         )
         val smuggled = "https://www.google.com/url?q=javascript%3Aalert(1)"
-        assertEquals(smuggled, OriginPolicy.unwrapGoogleRedirect(smuggled))
+        assertEquals(smuggled, OriginPolicy.unwrapRedirect(smuggled))
     }
 
     @Test
@@ -171,17 +171,17 @@ class OriginPolicyTest {
     }
 
     @Test
-    fun `shouldAttachGoogleCookies only allows https protected Google domains`() {
-        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://voice.google.com/u/0/voicemail/audio"))
-        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://lh3.googleusercontent.com/attachment"))
-        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://accounts.google.com/download"))
-        assertTrue(OriginPolicy.shouldAttachGoogleCookies("https://ssl.gstatic.com/asset.mp3"))
+    fun `shouldAttachSessionCookies only allows https protected first-party domains`() {
+        assertTrue(OriginPolicy.shouldAttachSessionCookies("https://voice.google.com/u/0/voicemail/audio"))
+        assertTrue(OriginPolicy.shouldAttachSessionCookies("https://lh3.googleusercontent.com/attachment"))
+        assertTrue(OriginPolicy.shouldAttachSessionCookies("https://accounts.google.com/download"))
+        assertTrue(OriginPolicy.shouldAttachSessionCookies("https://ssl.gstatic.com/asset.mp3"))
 
-        assertFalse(OriginPolicy.shouldAttachGoogleCookies("http://voice.google.com/u/0/voicemail/audio"))
-        assertFalse(OriginPolicy.shouldAttachGoogleCookies("https://example.com/file.mp3"))
-        assertFalse(OriginPolicy.shouldAttachGoogleCookies("https://google.com.evil.com/file.mp3"))
-        assertFalse(OriginPolicy.shouldAttachGoogleCookies("blob:https://voice.google.com/123"))
-        assertFalse(OriginPolicy.shouldAttachGoogleCookies(""))
-        assertFalse(OriginPolicy.shouldAttachGoogleCookies(null))
+        assertFalse(OriginPolicy.shouldAttachSessionCookies("http://voice.google.com/u/0/voicemail/audio"))
+        assertFalse(OriginPolicy.shouldAttachSessionCookies("https://example.com/file.mp3"))
+        assertFalse(OriginPolicy.shouldAttachSessionCookies("https://google.com.evil.com/file.mp3"))
+        assertFalse(OriginPolicy.shouldAttachSessionCookies("blob:https://voice.google.com/123"))
+        assertFalse(OriginPolicy.shouldAttachSessionCookies(""))
+        assertFalse(OriginPolicy.shouldAttachSessionCookies(null))
     }
 }

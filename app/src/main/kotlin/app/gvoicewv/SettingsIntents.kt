@@ -1,15 +1,18 @@
 package app.gvoicewv
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.net.toUri
 
 /**
- * Opens the Android settings screens GVoice WV links to (notifications, battery optimization,
- * overlay permission), falling back to the app-details page when a screen is unavailable.
+ * Opens the Android settings screens Gevie links to (notifications, battery optimization,
+ * overlay permission, call redirection role), falling back to the app-details page when a
+ * screen is unavailable.
  */
 internal object SettingsIntents {
 
@@ -37,6 +40,28 @@ internal object SettingsIntents {
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return powerManager.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun isCallRedirectionRoleSupported(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val roleManager = context.getSystemService(RoleManager::class.java) ?: return false
+        return runCatching { roleManager.isRoleAvailable(RoleManager.ROLE_CALL_REDIRECTION) }
+            .getOrDefault(false)
+    }
+
+    fun isCallRedirectionRoleHeld(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val roleManager = context.getSystemService(RoleManager::class.java) ?: return false
+        return runCatching { roleManager.isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION) }
+            .getOrDefault(false)
+    }
+
+    fun createCallRedirectionRoleIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val roleManager = context.getSystemService(RoleManager::class.java) ?: return null
+        return runCatching {
+            roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_REDIRECTION)
+        }.getOrNull()
     }
 
     private fun launch(context: Context, intent: Intent): Boolean =

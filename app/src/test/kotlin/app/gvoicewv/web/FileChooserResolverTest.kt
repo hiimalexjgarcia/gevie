@@ -1,6 +1,8 @@
 package app.gvoicewv.web
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FileChooserResolverTest {
@@ -67,5 +69,14 @@ class FileChooserResolverTest {
             FileChooserSpec.GenericContent("*/*", allowMultiple = false),
             FileChooserResolver.resolve(listOf("image/*", "application/pdf"), allowMultiple = false),
         )
+    }
+
+    @Test
+    fun `supportsCameraCapture matches still-image, mixed visual, and wildcard chooser specs`() {
+        assertTrue(FileChooserResolver.supportsCameraCapture(FileChooserResolver.resolve(listOf("image/*"), allowMultiple = false)))
+        assertFalse(FileChooserResolver.supportsCameraCapture(FileChooserResolver.resolve(listOf("video/*"), allowMultiple = false)))
+        assertTrue(FileChooserResolver.supportsCameraCapture(FileChooserResolver.resolve(listOf("image/*", "video/*"), allowMultiple = false)))
+        assertTrue(FileChooserResolver.supportsCameraCapture(FileChooserResolver.resolve(listOf("*/*"), allowMultiple = false)))
+        assertFalse(FileChooserResolver.supportsCameraCapture(FileChooserResolver.resolve(listOf("application/pdf"), allowMultiple = false)))
     }
 }

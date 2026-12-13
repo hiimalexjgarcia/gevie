@@ -9,7 +9,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 
 /**
- * Enforces [OriginPolicy] on navigation requests, unwraps Google redirector links,
+ * Enforces [OriginPolicy] on navigation requests, unwraps outbound redirector links,
  * tracks meaningful back-stack history, and surfaces main-frame errors or auth blocks.
  */
 class GVoiceWebViewClient(
@@ -25,11 +25,11 @@ class GVoiceWebViewClient(
         val targetUrl = req.url?.toString() ?: return true
         return when (OriginPolicy.classify(targetUrl)) {
             OriginPolicy.Destination.VOICE_APP,
-            OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA -> false
+            OriginPolicy.Destination.AUTH_OR_INFRA -> false
 
             OriginPolicy.Destination.EXTERNAL_BROWSER -> {
                 if (req.isForMainFrame || req.hasGesture()) {
-                    val effectiveUrl = OriginPolicy.unwrapGoogleRedirect(targetUrl)
+                    val effectiveUrl = OriginPolicy.unwrapRedirect(targetUrl)
                     openExternalBrowser(effectiveUrl)
                 }
                 true
@@ -48,7 +48,7 @@ class GVoiceWebViewClient(
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         val current = url.orEmpty()
-        val isAuthRejected = OriginPolicy.isGoogleAuthRejection(current)
+        val isAuthRejected = OriginPolicy.isAuthRejection(current)
         val isVoiceOrigin = OriginPolicy.classify(current) == OriginPolicy.Destination.VOICE_APP
         val canGoBack = computeCanGoBack(view)
         updateState { prev ->
@@ -69,7 +69,7 @@ class GVoiceWebViewClient(
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
         val current = url.orEmpty()
         val canGoBack = computeCanGoBack(view)
-        val isAuthRejected = OriginPolicy.isGoogleAuthRejection(current)
+        val isAuthRejected = OriginPolicy.isAuthRejection(current)
         val isVoiceOrigin = OriginPolicy.classify(current) == OriginPolicy.Destination.VOICE_APP
         updateState { prev ->
             prev.copy(
@@ -99,7 +99,7 @@ class GVoiceWebViewClient(
         if (dest == OriginPolicy.Destination.VOICE_APP && view != null) {
             onVoicePageFinished(view)
         }
-        if (dest == OriginPolicy.Destination.VOICE_APP || dest == OriginPolicy.Destination.GOOGLE_AUTH_OR_INFRA) {
+        if (dest == OriginPolicy.Destination.VOICE_APP || dest == OriginPolicy.Destination.AUTH_OR_INFRA) {
             flushCookies()
         }
     }
@@ -135,7 +135,7 @@ class GVoiceWebViewClient(
         if (!req.isForMainFrame) return
 
         val statusCode = errorResponse?.statusCode ?: return
-        if (OriginPolicy.isGoogleAuthRejection(req.url?.toString(), statusCode)) {
+        if (OriginPolicy.isAuthRejection(req.url?.toString(), statusCode)) {
             updateState { prev ->
                 prev.copy(
                     isLoading = false,
@@ -157,7 +157,7 @@ class GVoiceWebViewClient(
 
     companion object {
         const val AUTH_REJECTED_DIAGNOSTIC =
-            "Google Sign-In blocked this embedded WebView (403 disallowed_useragent). " +
+            "Sign-In blocked this embedded WebView (403 disallowed_useragent). " +
                 "Update Android System WebView or sign in using an external browser."
 
         fun computeCanGoBack(view: WebView?): Boolean {

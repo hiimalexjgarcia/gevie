@@ -3,7 +3,7 @@ package app.gvoicewv.account
 import androidx.webkit.Profile
 
 /**
- * A single Google Voice account session. Each account is backed by its own AndroidX WebKit
+ * A single account session. Each account is backed by its own AndroidX WebKit
  * [Profile] (an isolated cookie jar + storage) so several accounts can stay signed in and
  * connected at the same time.
  *

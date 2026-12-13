@@ -72,7 +72,7 @@ object DownloadFilenameResolver {
         url: String?,
         contentDisposition: String?,
         mimeType: String?,
-        defaultBaseName: String = "gvoice-download",
+        defaultBaseName: String = "gevie-download",
     ): String {
         val fromDisposition = extractFromContentDisposition(contentDisposition)
         val candidate = fromDisposition ?: extractFromHttpUrl(url) ?: defaultBaseName
@@ -82,7 +82,7 @@ object DownloadFilenameResolver {
     fun sanitizeFileName(
         rawName: String,
         mimeType: String?,
-        fallbackBase: String = "gvoice-download",
+        fallbackBase: String = "gevie-download",
     ): String {
         val lastSegment = rawName
             .substringAfterLast('/')
@@ -99,7 +99,7 @@ object DownloadFilenameResolver {
         }.trim { it.isWhitespace() || it == '.' }
 
         if (cleaned.isEmpty()) {
-            cleaned = fallbackBase.trim { it.isWhitespace() || it == '.' }.ifEmpty { "gvoice-download" }
+            cleaned = fallbackBase.trim { it.isWhitespace() || it == '.' }.ifEmpty { "gevie-download" }
         }
 
         val dotIdx = cleaned.lastIndexOf('.')

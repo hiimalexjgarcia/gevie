@@ -16,6 +16,7 @@ sealed interface InboundRoute {
         val body: String?,
         val targetUrl: String,
         val clipboardPrefill: String?,
+        val hasSharedMedia: Boolean = false,
     ) : InboundRoute
 
     data object Default : InboundRoute {
@@ -24,27 +25,40 @@ sealed interface InboundRoute {
 }
 
 /**
- * Pure-Kotlin router translating inbound Android DIAL, SENDTO (sms/smsto), and SEND (text/plain)
- * intents into Google Voice web destinations.
+ * Pure-Kotlin router translating inbound Android DIAL, CALL, VIEW,
+ * SENDTO (sms/smsto), SEND / SEND_MULTIPLE, and launcher/widget shortcut intents into Gevie
+ * web destinations.
  */
 object IntentRouter {
     const val ACTION_DIAL = "android.intent.action.DIAL"
+    const val ACTION_CALL = "android.intent.action.CALL"
     const val ACTION_VIEW = "android.intent.action.VIEW"
     const val ACTION_SENDTO = "android.intent.action.SENDTO"
     const val ACTION_SEND = "android.intent.action.SEND"
+    const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
     const val ACTION_SHORTCUT_CALLS = "app.gvoicewv.action.SHORTCUT_CALLS"
     const val ACTION_SHORTCUT_MESSAGES = "app.gvoicewv.action.SHORTCUT_MESSAGES"
     const val ACTION_SHORTCUT_VOICEMAIL = "app.gvoicewv.action.SHORTCUT_VOICEMAIL"
+    const val ACTION_SHORTCUT_NEW_CALL = "app.gvoicewv.action.SHORTCUT_NEW_CALL"
+    const val ACTION_SHORTCUT_NEW_MESSAGE = "app.gvoicewv.action.SHORTCUT_NEW_MESSAGE"
+    const val EXTRA_ACCOUNT_ID = "gvoice_account_id"
 
     private const val VOICE_CALLS_BASE = "https://voice.google.com/u/0/calls?a=nc,"
     private const val VOICE_CALLS_URL = "https://voice.google.com/u/0/calls"
     private const val VOICE_MESSAGES_URL = "https://voice.google.com/u/0/messages"
     private const val VOICE_VOICEMAIL_URL = "https://voice.google.com/u/0/voicemail"
 
-    fun route(action: String?, dataUri: String?, sharedText: String?): InboundRoute {
+    fun route(
+        action: String?,
+        dataUri: String?,
+        sharedText: String?,
+        sharedMediaCount: Int = 0,
+    ): InboundRoute {
         when (action) {
-            ACTION_SHORTCUT_CALLS -> return InboundRoute.OpenSection(VOICE_CALLS_URL)
-            ACTION_SHORTCUT_MESSAGES -> return InboundRoute.OpenSection(VOICE_MESSAGES_URL)
+            ACTION_SHORTCUT_CALLS,
+            ACTION_SHORTCUT_NEW_CALL -> return InboundRoute.OpenSection(VOICE_CALLS_URL)
+            ACTION_SHORTCUT_MESSAGES,
+            ACTION_SHORTCUT_NEW_MESSAGE -> return InboundRoute.OpenSection(VOICE_MESSAGES_URL)
             ACTION_SHORTCUT_VOICEMAIL -> return InboundRoute.OpenSection(VOICE_VOICEMAIL_URL)
         }
 
@@ -67,13 +81,22 @@ object IntentRouter {
             return parseSmsUri(trimmedUri, sharedText)
         }
 
-        if (action == ACTION_SEND && !sharedText.isNullOrBlank()) {
-            val cleaned = sharedText.trim()
+        if (action == ACTION_VIEW &&
+            OriginPolicy.classify(trimmedUri) == OriginPolicy.Destination.VOICE_APP
+        ) {
+            return InboundRoute.OpenSection(trimmedUri)
+        }
+
+        val cleanedText = sharedText?.trim()?.takeIf { it.isNotEmpty() }
+        if ((action == ACTION_SEND || action == ACTION_SEND_MULTIPLE) &&
+            (cleanedText != null || sharedMediaCount > 0)
+        ) {
             return InboundRoute.ComposeMessage(
                 recipient = null,
-                body = cleaned,
+                body = cleanedText,
                 targetUrl = VOICE_MESSAGES_URL,
-                clipboardPrefill = cleaned,
+                clipboardPrefill = cleanedText,
+                hasSharedMedia = sharedMediaCount > 0,
             )
         }
 
@@ -101,6 +124,7 @@ object IntentRouter {
             body = queryBody,
             targetUrl = VOICE_MESSAGES_URL,
             clipboardPrefill = clipboard,
+            hasSharedMedia = false,
         )
     }
 
@@ -116,8 +140,8 @@ object IntentRouter {
         return null
     }
 
-    private fun normalizePhoneNumber(raw: String): String {
-        val filtered = buildString {
+    private fun normalizePhoneNumber(raw: String): String =
+        buildString {
             for (ch in raw) {
                 when {
                     ch.isDigit() -> append(ch)
@@ -126,8 +150,6 @@ object IntentRouter {
                 }
             }
         }
-        return filtered
-    }
 
     private fun percentDecode(value: String): String =
         urlDecode(value.replace("+", "%2B"))

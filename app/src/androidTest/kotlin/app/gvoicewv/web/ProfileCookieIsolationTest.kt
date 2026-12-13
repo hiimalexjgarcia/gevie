@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Verifies the multi-account foundation: two named WebKit profiles have independent cookie jars,
- * so several Google Voice accounts can stay signed in at once without seeing each other's session.
+ * so several accounts can stay signed in at once without seeing each other's session.
  *
  * WebKit profile and CookieManager calls must run on the UI thread, so the work is marshalled with
  * `runOnMainSync` and the captured results are asserted on the instrumentation thread.

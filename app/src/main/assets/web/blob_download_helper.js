@@ -1,5 +1,5 @@
 /*
- * Origin-scoped blob: download helper injected only onto https://voice.google.com.
+ * Origin-scoped blob: download helper injected only onto the configured voice web origin.
  * Retains short-lived Blob references past immediate URL.revokeObjectURL calls,
  * captures <a download href="blob:..."> filenames, and streams Blob bytes in
  * Binder-safe base64 chunks over window.GVoiceDownloadBridge.

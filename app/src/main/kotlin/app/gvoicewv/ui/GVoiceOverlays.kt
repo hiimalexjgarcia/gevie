@@ -1,5 +1,6 @@
 package app.gvoicewv.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -16,7 +18,11 @@ import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Headset
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Voicemail
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -41,14 +47,16 @@ import androidx.compose.ui.unit.dp
 import app.gvoicewv.R
 import app.gvoicewv.call.CallAudioRoute
 import app.gvoicewv.call.CallUiState
+import app.gvoicewv.call.VoicemailPlaybackState
 
-/** Floating bar shown while a call is active, with audio-route chips and an End Call button. */
+/** Floating bar shown while a call is active, with audio-route, mute, and End Call controls. */
 @Composable
 internal fun ActiveCallAudioBar(
     callUiState: CallUiState,
     onToggleSpeaker: () -> Unit,
     onSelectRoute: (CallAudioRoute) -> Unit,
     onEndCall: () -> Unit,
+    onToggleMute: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val routeLabelRes = when (callUiState.activeRoute) {
@@ -67,7 +75,9 @@ internal fun ActiveCallAudioBar(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 4.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.PhoneInTalk,
@@ -81,6 +91,25 @@ internal fun ActiveCallAudioBar(
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+
+            FilterChip(
+                selected = callUiState.isMuted,
+                onClick = onToggleMute,
+                label = {
+                    Text(
+                        stringResource(
+                            if (callUiState.isMuted) R.string.call_action_unmute else R.string.call_action_mute,
+                        ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (callUiState.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
             )
 
             FilterChip(
@@ -149,6 +178,87 @@ internal fun ActiveCallAudioBar(
     }
 }
 
+/** Floating bar shown while voicemail or audio playback is active, allowing earpiece/speaker/BT routing. */
+@Composable
+internal fun VoicemailAudioBar(
+    voicemailState: VoicemailPlaybackState,
+    onSelectRoute: (CallAudioRoute) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 6.dp,
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Voicemail,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            FilterChip(
+                selected = voicemailState.activeRoute == CallAudioRoute.SPEAKER,
+                onClick = { onSelectRoute(CallAudioRoute.SPEAKER) },
+                label = { Text(stringResource(R.string.call_audio_route_speaker)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+            FilterChip(
+                selected = voicemailState.activeRoute == CallAudioRoute.EARPIECE,
+                onClick = { onSelectRoute(CallAudioRoute.EARPIECE) },
+                label = { Text(stringResource(R.string.call_audio_route_earpiece)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
+            if (CallAudioRoute.BLUETOOTH in voicemailState.availableRoutes) {
+                FilterChip(
+                    selected = voicemailState.activeRoute == CallAudioRoute.BLUETOOTH,
+                    onClick = { onSelectRoute(CallAudioRoute.BLUETOOTH) },
+                    label = { Text(stringResource(R.string.call_audio_route_bluetooth)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.BluetoothAudio,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            } else if (CallAudioRoute.WIRED_HEADSET in voicemailState.availableRoutes) {
+                FilterChip(
+                    selected = voicemailState.activeRoute == CallAudioRoute.WIRED_HEADSET,
+                    onClick = { onSelectRoute(CallAudioRoute.WIRED_HEADSET) },
+                    label = { Text(stringResource(R.string.call_audio_route_headset)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Headset,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
 /** Small pill shown while the device is offline. */
 @Composable
 internal fun OfflineStatusPill(modifier: Modifier = Modifier) {
@@ -178,7 +288,7 @@ internal fun OfflineStatusPill(modifier: Modifier = Modifier) {
     }
 }
 
-/** Banner shown when Google blocks sign-in inside the embedded WebView. */
+/** Banner shown when sign-in is blocked inside the embedded WebView. */
 @Composable
 internal fun AuthBlockedBanner(
     message: String,

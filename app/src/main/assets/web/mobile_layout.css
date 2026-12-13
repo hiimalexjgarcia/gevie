@@ -1,5 +1,5 @@
 /*
- * Origin-scoped responsive adjustments injected ONLY onto https://voice.google.com
+ * Origin-scoped responsive adjustments injected ONLY onto the configured voice web origin
  * when the user enables Mobile layout mode.
  */
 @media (max-width: 768px) {
@@ -67,7 +67,7 @@
     }
 
     /* Prevent plain text inputs inside the app content from overflowing horizontally.
-     * Preserve content-box on Angular CDK autosize / Google Voice composer textareas so
+     * Preserve content-box on Angular CDK autosize / composer textareas so
      * cdkTextareaAutosize height does not clip text behind padding-block-start. */
     gv-side-panel textarea:not(.cdk-textarea-autosize):not(.message-input),
     gv-side-panel input[type="text"],

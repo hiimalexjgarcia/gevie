@@ -22,7 +22,7 @@ class EngineCallbacks(
 )
 
 /**
- * Owns one [SystemWebViewEngine] per Google account, each on its own isolated WebKit [Profile],
+ * Owns one [SystemWebViewEngine] per account, each on its own isolated WebKit [Profile],
  * and tracks which account is active. Switching accounts is an in-memory reparent of the already
  * loaded WebView, so there is no reload and every account keeps its live session.
  *

@@ -2,30 +2,33 @@ package app.gvoicewv.notification
 
 import android.Manifest
 import android.app.Notification
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
-import app.gvoicewv.MainActivity
-import app.gvoicewv.R
+import app.gvoicewv.account.Account
 import app.gvoicewv.call.CallSessionCoordinator
 import app.gvoicewv.call.CallUiState
+import app.gvoicewv.contacts.ContactLookupHelper
+import app.gvoicewv.intent.ConversationShortcutManager
+import app.gvoicewv.widget.RecentActivityStore
+import app.gvoicewv.widget.WidgetUpdater
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Registers notification channels and builds/displays Android notifications for
- * Google Voice messages, voicemails, calls, incoming ringing calls, and the optional keep-alive service.
+ * Gevie messages (`MessagingStyle` + inline reply + bubbles), voicemails, missed calls
+ * (with callback action), incoming ringing calls, reconnect prompts, and foreground services.
  */
 object NotificationHelper {
     const val ACTION_OPEN_NOTIFICATION = "app.gvoicewv.action.OPEN_NOTIFICATION"
     const val ACTION_INCOMING_CALL_FULL_SCREEN = "app.gvoicewv.action.INCOMING_CALL_FULL_SCREEN"
     const val ACTION_ANSWER_INCOMING_CALL = "app.gvoicewv.action.ANSWER_INCOMING_CALL"
     const val ACTION_DECLINE_INCOMING_CALL = "app.gvoicewv.action.DECLINE_INCOMING_CALL"
+    const val ACTION_SILENCE_INCOMING_CALL = "app.gvoicewv.action.SILENCE_INCOMING_CALL"
     const val EXTRA_NOTIF_KEY = "notif_key"
     const val EXTRA_NOTIF_TAG = "notif_tag"
     const val EXTRA_NOTIF_CATEGORY = "notif_category"
@@ -34,14 +37,56 @@ object NotificationHelper {
     const val KEEP_ALIVE_NOTIFICATION_ID = 1001
     const val ACTIVE_CALL_NOTIFICATION_ID = 1002
     const val INCOMING_CALL_NOTIFICATION_ID = 1003
+    const val RECONNECT_NOTIFICATION_ID = 1004
     const val WEB_NOTIFICATION_ID = 2001
 
     internal const val BRAND_COLOR = 0xFF7C3AED.toInt()
     internal const val NOTIFICATION_GROUP_PREFIX = "gv:acct:"
 
+    private val notifExecutor = Executors.newSingleThreadExecutor()
+    private val accountNotificationsEnabled = ConcurrentHashMap<String, Boolean>()
+    private val accountLabels = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var contactEnrichmentEnabled: Boolean = false
+
+    @Volatile
+    private var bubblesEnabled: Boolean = true
+
     /** Registers the notification channels defined in [NotificationChannels]. */
     fun ensureChannels(context: Context) {
         NotificationChannels.ensureChannels(context)
+    }
+
+    fun syncAccountChannelGroups(context: Context, accounts: List<Account>) {
+        updateAccountPreferences(accounts)
+        NotificationChannels.syncAccountChannelGroups(context, accounts)
+    }
+
+    fun updateAccountPreferences(accounts: List<Account>) {
+        val validIds = HashSet<String>(accounts.size)
+        for (account in accounts) {
+            validIds.add(account.id)
+            accountNotificationsEnabled[account.id] = account.notificationsEnabled
+            accountLabels[account.id] = account.label
+        }
+        accountNotificationsEnabled.keys.retainAll(validIds)
+        accountLabels.keys.retainAll(validIds)
+    }
+
+    fun setFeatureFlags(contactEnrichment: Boolean, bubbles: Boolean) {
+        contactEnrichmentEnabled = contactEnrichment
+        bubblesEnabled = bubbles
+    }
+
+    internal fun accountLabelFor(accountId: String?): String? {
+        val clean = accountId?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
+        return accountLabels[clean]
+    }
+
+    fun isAccountNotificationsEnabled(accountId: String?): Boolean {
+        val clean = accountId?.trim().takeUnless { it.isNullOrEmpty() } ?: return true
+        return accountNotificationsEnabled[clean] ?: true
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -72,8 +117,7 @@ object NotificationHelper {
     /**
      * Posts a message/voicemail/call notification. When [accountLabel] is provided the
      * notification is grouped per account and labelled with the account, so notifications from
-     * several Google Voice accounts stay distinguishable and bundle cleanly. [accountId] and
-     * [decline] are used to route an incoming-call notification to the right account's engine.
+     * several accounts stay distinguishable and bundle cleanly.
      */
     fun showWebNotification(
         context: Context,
@@ -82,11 +126,22 @@ object NotificationHelper {
         accountId: String? = null,
         decline: () -> Unit = {},
     ) {
+        if (!isAccountNotificationsEnabled(accountId)) {
+            if (action.category == NotificationCategory.CALLS && action.requireInteraction) {
+                decline()
+            }
+            return
+        }
+
+        val appContext = context.applicationContext
+        val effectiveLabel = accountLabelFor(accountId)
+            ?: accountLabel?.trim()?.takeIf { it.isNotEmpty() }
+
         if (action.category == NotificationCategory.CALLS && action.requireInteraction) {
             CallSessionCoordinator.onIncomingCallStarted(
-                context = context,
+                context = appContext,
                 accountId = accountId.orEmpty(),
-                accountLabel = accountLabel,
+                accountLabel = effectiveLabel,
                 callerTitle = action.title,
                 callerSubtitle = action.body,
                 webNotifTag = action.tag,
@@ -94,65 +149,123 @@ object NotificationHelper {
             )
             return
         }
-        ensureChannels(context)
-        postIfPermitted(
-            context = context,
-            id = WEB_NOTIFICATION_ID,
-            tag = NotificationTags.resolve(accountId, action.tag),
-        ) {
-            val channelId = when (action.category) {
-                NotificationCategory.MESSAGES -> NotificationChannels.CHANNEL_MESSAGES
-                NotificationCategory.VOICEMAIL -> NotificationChannels.CHANNEL_VOICEMAIL
-                NotificationCategory.CALLS -> NotificationChannels.CHANNEL_CALLS
-            }
 
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                this.action = ACTION_OPEN_NOTIFICATION
-                data = "gvoicewv://notif/${Uri.encode(action.tag)}".toUri()
-                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra(EXTRA_NOTIF_KEY, action.notifKey)
-                putExtra(EXTRA_NOTIF_TAG, action.tag)
-                putExtra(EXTRA_NOTIF_CATEGORY, action.category.name)
-                if (!accountId.isNullOrBlank()) putExtra(EXTRA_NOTIF_ACCOUNT, accountId)
-            }
+        ensureChannels(appContext)
+        val resolveContacts = contactEnrichmentEnabled
+        val allowBubbles = bubblesEnabled
 
-            val contentIntent = PendingIntent.getActivity(
-                context,
-                action.tag.hashCode(),
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        notifExecutor.execute {
+            val contact = ContactLookupHelper.lookup(
+                context = appContext,
+                enabled = resolveContacts,
+                title = action.title,
+                body = action.body,
             )
+            val resolvedTitle = contact?.displayName?.takeIf { it.isNotBlank() } ?: action.title
+            val resolvedPhone = contact?.phoneNumber ?: action.phoneNumber
 
-            val builder = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(R.drawable.ic_stat_gv_notification)
-                .setColor(BRAND_COLOR)
-                .setContentTitle(action.title)
-                .setContentText(action.body)
-                .setAutoCancel(true)
-                .setOngoing(action.requireInteraction)
-                .setPriority(
-                    if (action.category == NotificationCategory.VOICEMAIL) {
-                        NotificationCompat.PRIORITY_DEFAULT
-                    } else {
-                        NotificationCompat.PRIORITY_HIGH
-                    },
-                )
-                .setCategory(
-                    if (action.category == NotificationCategory.CALLS) {
-                        NotificationCompat.CATEGORY_CALL
-                    } else {
-                        NotificationCompat.CATEGORY_MESSAGE
-                    },
-                )
-                .setContentIntent(contentIntent)
+            RecentActivityStore.record(
+                context = appContext,
+                id = "${accountId.orEmpty()}:${action.tag}",
+                accountId = accountId,
+                accountLabel = effectiveLabel,
+                category = action.category,
+                title = resolvedTitle,
+                snippet = action.body,
+            )
+            WidgetUpdater.updateAll(appContext)
 
-            applyAccountGroup(builder, accountLabel)
-
-            if (action.body.isNotBlank()) {
-                builder.setStyle(NotificationCompat.BigTextStyle().bigText(action.body))
+            val baseChannel = when {
+                action.category == NotificationCategory.MESSAGES -> NotificationChannels.CHANNEL_MESSAGES
+                action.category == NotificationCategory.VOICEMAIL -> NotificationChannels.CHANNEL_VOICEMAIL
+                action.isMissedCall -> NotificationChannels.CHANNEL_MISSED_CALL
+                else -> NotificationChannels.CHANNEL_CALLS
             }
+            val channelId = NotificationChannels.accountChannelId(accountId, baseChannel)
 
-            builder.build()
+            postIfPermitted(
+                context = appContext,
+                id = WEB_NOTIFICATION_ID,
+                tag = NotificationTags.resolve(accountId, action.tag),
+            ) {
+                if (action.category == NotificationCategory.MESSAGES) {
+                    val history = ConversationHistoryCache.recordIncoming(
+                        accountId = accountId,
+                        conversationKey = action.tag,
+                        sender = resolvedTitle,
+                        text = action.body.ifBlank { resolvedTitle },
+                    )
+                    val shortcutId = ConversationShortcutManager.pushConversationShortcut(
+                        context = appContext,
+                        accountId = accountId,
+                        conversationKey = action.tag,
+                        notifKey = action.notifKey,
+                        displayName = resolvedTitle,
+                        personIcon = contact?.icon,
+                    )
+                    NotificationBuilders.buildMessageNotification(
+                        context = appContext,
+                        channelId = channelId,
+                        notifKey = action.notifKey,
+                        tag = action.tag,
+                        accountId = accountId,
+                        accountLabel = effectiveLabel,
+                        senderName = resolvedTitle,
+                        senderIcon = contact?.icon,
+                        messages = history,
+                        shortcutId = shortcutId,
+                        bubblesEnabled = allowBubbles,
+                    )
+                } else {
+                    NotificationBuilders.buildAlertNotification(
+                        context = appContext,
+                        channelId = channelId,
+                        action = action,
+                        accountId = accountId,
+                        accountLabel = effectiveLabel,
+                        resolvedTitle = resolvedTitle,
+                        resolvedPhoneNumber = resolvedPhone,
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun refreshMessageNotificationAfterReply(
+        context: Context,
+        accountId: String?,
+        notifKey: String,
+        tag: String,
+        conversationTitle: String,
+    ) {
+        val appContext = context.applicationContext
+        val history = ConversationHistoryCache.messagesFor(accountId, tag)
+        if (history.isEmpty()) {
+            cancelWebNotification(appContext, tag, accountId)
+            return
+        }
+        val channelId = NotificationChannels.accountChannelId(accountId, NotificationChannels.CHANNEL_MESSAGES)
+        val shortcutId = ConversationShortcutManager.conversationShortcutId(accountId, tag)
+        val label = accountLabelFor(accountId)
+        postIfPermitted(
+            context = appContext,
+            id = WEB_NOTIFICATION_ID,
+            tag = NotificationTags.resolve(accountId, tag),
+        ) {
+            NotificationBuilders.buildMessageNotification(
+                context = appContext,
+                channelId = channelId,
+                notifKey = notifKey,
+                tag = tag,
+                accountId = accountId,
+                accountLabel = label,
+                senderName = conversationTitle,
+                senderIcon = null,
+                messages = history,
+                shortcutId = shortcutId,
+                bubblesEnabled = bubblesEnabled,
+                onlyAlertOnce = true,
+            )
         }
     }
 
@@ -181,10 +294,51 @@ object NotificationHelper {
         callerTitle: String,
         callerSubtitle: String,
         accountLabel: String? = null,
+        silenced: Boolean = false,
+        accountId: String? = null,
     ) {
-        ensureChannels(context)
-        postIfPermitted(context = context, id = INCOMING_CALL_NOTIFICATION_ID) {
-            buildIncomingCallNotification(context, callerTitle, callerSubtitle, accountLabel)
+        val appContext = context.applicationContext
+        ensureChannels(appContext)
+        val baseChannel = if (silenced) {
+            NotificationChannels.CHANNEL_INCOMING_CALL_SILENCED
+        } else {
+            NotificationChannels.CHANNEL_INCOMING_CALL
+        }
+        val channelId = NotificationChannels.accountChannelId(accountId, baseChannel)
+        val resolveContacts = contactEnrichmentEnabled
+
+        if (resolveContacts && ContactLookupHelper.hasReadContactsPermission(appContext)) {
+            notifExecutor.execute {
+                val contact = ContactLookupHelper.lookup(
+                    context = appContext,
+                    enabled = true,
+                    title = callerTitle,
+                    body = callerSubtitle,
+                )
+                val resolvedTitle = contact?.displayName?.takeIf { it.isNotBlank() } ?: callerTitle
+                postIfPermitted(context = appContext, id = INCOMING_CALL_NOTIFICATION_ID) {
+                    NotificationBuilders.buildIncomingCallNotification(
+                        context = appContext,
+                        callerTitle = resolvedTitle,
+                        callerSubtitle = callerSubtitle,
+                        accountLabel = accountLabel,
+                        silenced = silenced,
+                        channelIdOverride = channelId,
+                        callerIcon = contact?.icon,
+                    )
+                }
+            }
+        } else {
+            postIfPermitted(context = appContext, id = INCOMING_CALL_NOTIFICATION_ID) {
+                NotificationBuilders.buildIncomingCallNotification(
+                    context = appContext,
+                    callerTitle = callerTitle,
+                    callerSubtitle = callerSubtitle,
+                    accountLabel = accountLabel,
+                    silenced = silenced,
+                    channelIdOverride = channelId,
+                )
+            }
         }
     }
 
@@ -193,15 +347,28 @@ object NotificationHelper {
         callerTitle: String,
         callerSubtitle: String,
         accountLabel: String? = null,
+        silenced: Boolean = false,
     ): Notification = NotificationBuilders.buildIncomingCallNotification(
         context = context,
         callerTitle = callerTitle,
         callerSubtitle = callerSubtitle,
         accountLabel = accountLabel,
+        silenced = silenced,
     )
 
     fun cancelIncomingCallNotification(context: Context) {
         NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIFICATION_ID)
+    }
+
+    fun showReconnectNotification(context: Context) {
+        ensureChannels(context)
+        postIfPermitted(context = context, id = RECONNECT_NOTIFICATION_ID) {
+            NotificationBuilders.buildReconnectNotification(context)
+        }
+    }
+
+    fun cancelReconnectNotification(context: Context) {
+        NotificationManagerCompat.from(context).cancel(RECONNECT_NOTIFICATION_ID)
     }
 
     fun buildKeepAliveNotification(context: Context): Notification =
