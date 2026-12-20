@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private val snackbarEvents = MutableSharedFlow<UiNotice>(extraBufferCapacity = 8)
     private var prefsLoaded = false
     private var initialLoadStarted = false
+    private var launchIntentHandled = false
     private var openSettingsIfNotifDenied = false
 
     private val fileChooserLauncher = FileChooserLauncher(
@@ -170,8 +171,10 @@ class MainActivity : ComponentActivity() {
         splashScreen.setKeepOnScreenCondition { !prefsLoaded }
 
         super.onCreate(savedInstanceState)
-        if (intent?.action == NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN ||
-            intent?.action == NotificationHelper.ACTION_ANSWER_INCOMING_CALL
+        launchIntentHandled = savedInstanceState?.getBoolean(KEY_LAUNCH_INTENT_HANDLED, false) == true
+        if (IntentRouter.shouldConsumeInboundIntent(launchIntentHandled, isLaunchedFromHistory(intent)) &&
+            (intent?.action == NotificationHelper.ACTION_INCOMING_CALL_FULL_SCREEN ||
+                intent?.action == NotificationHelper.ACTION_ANSWER_INCOMING_CALL)
         ) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -251,6 +254,7 @@ class MainActivity : ComponentActivity() {
 
         addOnNewIntentListener { newIntent ->
             setIntent(newIntent)
+            launchIntentHandled = true
             handleInboundIntent(newIntent)
         }
 
@@ -296,21 +300,35 @@ class MainActivity : ComponentActivity() {
                     initialLoadStarted = true
                     val launchIntent = intent
                     val startupGen = activeAccountCoordinator.currentGeneration
+                    val shouldConsumeLaunch = IntentRouter.shouldConsumeInboundIntent(
+                        alreadyHandled = launchIntentHandled,
+                        launchedFromHistory = isLaunchedFromHistory(launchIntent),
+                    )
                     val persistedActiveId = accountRegistry.activeAccountId.first()
                     if (activeAccountCoordinator.applyStartupPersisted(
                             persistedAccountId = persistedActiveId,
                             startupGeneration = startupGen,
-                            hasExplicitIntentTarget = hasExplicitAccountTarget(launchIntent),
+                            hasExplicitIntentTarget = shouldConsumeLaunch && hasExplicitAccountTarget(launchIntent),
                             engineActiveId = WebEngineHost.activeId(),
                         )
                     ) {
                         switchAccount(persistedActiveId)
                     }
                     prefsLoaded = true
-                    if (intent === launchIntent &&
-                        (webEngine.webView.url.isNullOrBlank() || isExplicitInboundAction(launchIntent))
-                    ) {
-                        handleInboundIntent(launchIntent)
+                    if (intent === launchIntent) {
+                        val shouldDispatch = IntentRouter.shouldDispatchLaunchIntent(
+                            alreadyHandled = launchIntentHandled,
+                            launchedFromHistory = isLaunchedFromHistory(launchIntent),
+                            hasExplicitAction = isExplicitInboundAction(launchIntent),
+                            hasExplicitAccount = hasExplicitAccountTarget(launchIntent),
+                            hasActivePage = webEngine.hasActivePage(),
+                        )
+                        launchIntentHandled = true
+                        if (shouldDispatch) {
+                            handleInboundIntent(launchIntent)
+                        } else if (IntentRouter.shouldLoadDefaultRoute(webEngine.hasActivePage())) {
+                            webEngine.loadUrl(InboundRoute.Default.TARGET_URL)
+                        }
                     }
                 }
             }
@@ -471,6 +489,11 @@ class MainActivity : ComponentActivity() {
             themeMode = settingsState.value.themeMode,
             effectiveDark = isEffectiveDark(settingsState.value.themeMode, isNight),
         )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(KEY_LAUNCH_INTENT_HANDLED, launchIntentHandled)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
@@ -634,6 +657,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleInboundIntent(incoming: Intent?) {
+        if (isLaunchedFromHistory(incoming)) {
+            if (IntentRouter.shouldLoadDefaultRoute(webEngine.hasActivePage())) {
+                webEngine.loadUrl(InboundRoute.Default.TARGET_URL)
+            }
+            return
+        }
         when (incoming?.action) {
             NotificationHelper.ACTION_OPEN_NOTIFICATION -> {
                 val notifKey = incoming.getStringExtra(NotificationHelper.EXTRA_NOTIF_KEY)
@@ -656,7 +685,7 @@ class MainActivity : ComponentActivity() {
                 CallSessionCoordinator.state.value.accountId
                     ?.takeIf { it.isNotBlank() }
                     ?.let { selectAccount(it) }
-                if (webEngine.webView.url.isNullOrBlank()) {
+                if (IntentRouter.shouldLoadDefaultRoute(webEngine.hasActivePage())) {
                     webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
                 }
                 return
@@ -669,7 +698,7 @@ class MainActivity : ComponentActivity() {
                 if (ringingAccountId != null) {
                     selectAccount(ringingAccountId)
                 }
-                if (webEngine.webView.url.isNullOrBlank()) {
+                if (IntentRouter.shouldLoadDefaultRoute(webEngine.hasActivePage())) {
                     webEngine.loadUrl(OriginPolicy.VOICE_HOME_URL)
                 }
                 CallSessionCoordinator.answerIncomingCall(this)
@@ -726,10 +755,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             InboundRoute.Default -> {
-                webEngine.loadUrl(InboundRoute.Default.TARGET_URL)
+                if (IntentRouter.shouldLoadDefaultRoute(webEngine.hasActivePage())) {
+                    webEngine.loadUrl(InboundRoute.Default.TARGET_URL)
+                }
             }
         }
     }
+
+    private fun isLaunchedFromHistory(incoming: Intent?): Boolean =
+        incoming != null && (incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
 
     private fun hasExplicitAccountTarget(incoming: Intent?): Boolean =
         when (incoming?.action) {
@@ -837,5 +871,9 @@ class MainActivity : ComponentActivity() {
                 snackbarEvents.tryEmit(UiNotice(getString(msgRes)))
             }
         }
+    }
+
+    private companion object {
+        const val KEY_LAUNCH_INTENT_HANDLED = "launch_intent_handled"
     }
 }

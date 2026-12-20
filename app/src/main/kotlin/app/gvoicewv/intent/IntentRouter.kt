@@ -103,6 +103,26 @@ object IntentRouter {
         return InboundRoute.Default
     }
 
+    fun shouldConsumeInboundIntent(
+        alreadyHandled: Boolean,
+        launchedFromHistory: Boolean,
+    ): Boolean = !alreadyHandled && !launchedFromHistory
+
+    fun shouldLoadDefaultRoute(hasActivePage: Boolean): Boolean = !hasActivePage
+
+    fun shouldDispatchLaunchIntent(
+        alreadyHandled: Boolean,
+        launchedFromHistory: Boolean,
+        hasExplicitAction: Boolean,
+        hasExplicitAccount: Boolean,
+        hasActivePage: Boolean,
+    ): Boolean {
+        if (!shouldConsumeInboundIntent(alreadyHandled, launchedFromHistory)) {
+            return false
+        }
+        return hasExplicitAction || hasExplicitAccount || shouldLoadDefaultRoute(hasActivePage)
+    }
+
     private fun parseSmsUri(uri: String, fallbackBody: String?): InboundRoute.ComposeMessage {
         val colonIdx = uri.indexOf(':')
         var remainder = uri.substring(colonIdx + 1)

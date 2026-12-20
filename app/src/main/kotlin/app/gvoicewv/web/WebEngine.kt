@@ -36,3 +36,18 @@ interface WebEngineController {
 
     fun destroy()
 }
+
+/**
+ * Returns true when an engine already has a loaded or in-flight page so bring-to-front intents
+ * avoid triggering a redundant reload of the default landing URL.
+ */
+internal fun isWebPageActive(
+    isDestroyed: Boolean,
+    hasRequestedLoad: Boolean,
+    currentUrl: String?,
+): Boolean {
+    if (isDestroyed) return false
+    if (hasRequestedLoad) return true
+    val trimmed = currentUrl?.trim().orEmpty()
+    return trimmed.isNotEmpty() && !trimmed.equals("about:blank", ignoreCase = true)
+}

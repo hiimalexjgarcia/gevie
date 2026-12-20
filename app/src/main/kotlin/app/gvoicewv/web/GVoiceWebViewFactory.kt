@@ -73,6 +73,7 @@ class SystemWebViewEngine(
     private var currentEffectiveDark: Boolean = VoiceWebScripts.isNightModeActive(context)
     private var currentHighContrast: Boolean = false
     private var isAppForeground: Boolean = true
+    private var hasRequestedLoad: Boolean = false
     private var isDestroyed = false
 
     private val externalIntents = ExternalIntentDispatcher(context)
@@ -210,12 +211,14 @@ class SystemWebViewEngine(
         ) {
             return
         }
+        hasRequestedLoad = true
         _state.update { it.copy(pageError = null, isLoading = true, currentUrl = url) }
         webView.loadUrl(url)
     }
 
     override fun reload() {
         if (isDestroyed) return
+        hasRequestedLoad = true
         _state.update { it.copy(pageError = null, isLoading = true) }
         if (webView.url.isNullOrBlank()) {
             webView.loadUrl(_state.value.currentUrl)
@@ -223,6 +226,13 @@ class SystemWebViewEngine(
             webView.reload()
         }
     }
+
+    fun hasActivePage(): Boolean =
+        isWebPageActive(
+            isDestroyed = isDestroyed,
+            hasRequestedLoad = hasRequestedLoad,
+            currentUrl = webView.url,
+        )
 
     override fun goBack(): Boolean {
         if (isDestroyed || !GVoiceWebViewClient.computeCanGoBack(webView)) return false
