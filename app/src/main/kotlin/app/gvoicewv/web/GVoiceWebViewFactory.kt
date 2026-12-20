@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
@@ -31,6 +33,8 @@ import app.gvoicewv.download.DownloadBridgeParser
 import app.gvoicewv.download.DownloadEvent
 import app.gvoicewv.download.MediaDownloadManager
 import app.gvoicewv.notification.BridgeIncomingAction
+import app.gvoicewv.notification.BubbleAvatarPolicy
+import app.gvoicewv.notification.BubbleConversationStore
 import app.gvoicewv.notification.NotificationBridgeParser
 import app.gvoicewv.notification.NotificationHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Default [WebEngineController] backed by Android System WebView + AndroidX WebKit.
@@ -63,6 +68,9 @@ class SystemWebViewEngine(
     )
 
     private val scripts = VoiceScriptController(appContext)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val urlResolveSeq = AtomicInteger(0)
+    private val pendingUrlResolutions = mutableMapOf<String, Pair<(String?) -> Unit, Runnable>>()
     private val pendingPermissionRequests = mutableMapOf<String, JavaScriptReplyProxy>()
     private val audioPermissionGate = WebAudioPermissionGate(
         recordAudioGranted = { micPermissionGranted() },
@@ -388,6 +396,12 @@ class SystemWebViewEngine(
         if (isDestroyed) return
         isDestroyed = true
         pendingPermissionRequests.clear()
+        val pendingCallbacks = pendingUrlResolutions.values.toList()
+        pendingUrlResolutions.clear()
+        pendingCallbacks.forEach { (cb, timeout) ->
+            mainHandler.removeCallbacks(timeout)
+            cb(null)
+        }
         denyAndClearAudioPermissionRequests()
         CallSessionCoordinator.onIncomingCallEnded(appContext, accountId)
         CallSessionCoordinator.onCallEnded(appContext, accountId)
@@ -448,6 +462,8 @@ class SystemWebViewEngine(
      * `document.hasFocus()` and window `focus`/`blur` events stay accurate for incoming
      * call notifications.
      */
+    fun isForeground(): Boolean = isAppForeground
+
     fun setAppForeground(isForeground: Boolean) {
         if (isDestroyed) return
         isAppForeground = isForeground
@@ -497,6 +513,40 @@ class SystemWebViewEngine(
         if (!dispatched) {
             loadUrl(fallbackUrl)
         }
+    }
+
+    fun resolveNotificationConversationUrl(notifKey: String?, onResult: (String?) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { resolveNotificationConversationUrl(notifKey, onResult) }
+            return
+        }
+        if (isDestroyed || notifKey.isNullOrBlank() || !isOnVoiceOrigin()) {
+            onResult(null)
+            return
+        }
+        val requestId = "resolve-${urlResolveSeq.incrementAndGet()}"
+        val timeoutRunnable = Runnable {
+            completeUrlResolution(requestId, null)
+        }
+        pendingUrlResolutions[requestId] = onResult to timeoutRunnable
+        mainHandler.postDelayed(timeoutRunnable, URL_RESOLVE_TIMEOUT_MS)
+
+        val quotedReqId = JSONObject.quote(requestId)
+        val quotedKey = JSONObject.quote(notifKey)
+        val dispatched = evaluateOnVoice("window.__gvoiceWvResolveNotificationUrl?.($quotedReqId, $quotedKey)") { result ->
+            if (result == "false" || result == "null") {
+                completeUrlResolution(requestId, null)
+            }
+        }
+        if (!dispatched) {
+            completeUrlResolution(requestId, null)
+        }
+    }
+
+    private fun completeUrlResolution(requestId: String, url: String?) {
+        val entry = pendingUrlResolutions.remove(requestId) ?: return
+        mainHandler.removeCallbacks(entry.second)
+        entry.first(url)
     }
 
     fun replyToNotification(notifKey: String?, replyText: String) {
@@ -593,7 +643,10 @@ class SystemWebViewEngine(
             }
 
             is BridgeIncomingAction.CloseNotification -> {
-                NotificationHelper.cancelWebNotification(appContext, action.tag, accountId)
+                val tagToCancel = BubbleConversationStore.onWebTagClosed(accountId, action.tag)
+                if (tagToCancel != null && !BubbleConversationStore.shouldSuppressWebClose(accountId, tagToCancel)) {
+                    NotificationHelper.cancelWebNotification(appContext, tagToCancel, accountId)
+                }
                 CallSessionCoordinator.onWebNotificationClosed(appContext, action.tag)
             }
 
@@ -605,6 +658,13 @@ class SystemWebViewEngine(
                 } else {
                     pendingPermissionRequests[action.requestId] = replyProxy
                     onRequestNotificationPermission()
+                }
+            }
+
+            is BridgeIncomingAction.ResolvedNotificationUrl -> {
+                val validUrl = action.url?.takeIf { BubbleAvatarPolicy.isValidVoiceConversationUrl(it) }
+                mainHandler.post {
+                    completeUrlResolution(action.requestId, validUrl)
                 }
             }
         }
@@ -693,5 +753,6 @@ class SystemWebViewEngine(
         private const val JS_DOWNLOAD_BRIDGE_NAME = "GVoiceDownloadBridge"
         private const val JS_CALL_BRIDGE_NAME = "GVoiceCallBridge"
         private const val JS_VOICEMAIL_AUDIO_BRIDGE_NAME = "GVoiceVoicemailAudioBridge"
+        private const val URL_RESOLVE_TIMEOUT_MS = 1_500L
     }
 }

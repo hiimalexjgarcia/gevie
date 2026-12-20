@@ -86,6 +86,23 @@ object WebEngineHost {
         manager?.existingEngine(accountId)?.closeWebNotification(notifKey)
     }
 
+    /**
+     * Resolves a web notification's conversation URL from [accountId]'s background WebView
+     * without navigating the active foreground [MainActivity] out from under the user.
+     */
+    fun resolveNotificationConversationUrl(
+        accountId: String?,
+        notifKey: String?,
+        onResult: (String?) -> Unit,
+    ) {
+        val current = manager
+        if (current == null) {
+            onResult(null)
+        } else {
+            current.resolveNotificationConversationUrl(accountId, notifKey, onResult)
+        }
+    }
+
     fun detach(activity: ComponentActivity, keepAliveInBackground: Boolean) {
         manager?.detach(activity, keepAliveInBackground)
     }

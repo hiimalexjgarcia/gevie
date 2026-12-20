@@ -10,6 +10,7 @@ import androidx.core.graphics.drawable.IconCompat
 import app.gvoicewv.MainActivity
 import app.gvoicewv.R
 import app.gvoicewv.account.Account
+import app.gvoicewv.notification.NotificationAvatarFactory
 import app.gvoicewv.notification.NotificationCategory
 import app.gvoicewv.notification.NotificationHelper
 
@@ -100,7 +101,7 @@ internal object ConversationShortcutManager {
         val cleanName = displayName.trim().ifBlank { "Gevie" }
         val cleanAccountId = accountId?.trim().takeUnless { it.isNullOrEmpty() } ?: Account.DEFAULT_ID
 
-        val icon = personIcon ?: IconCompat.createWithResource(appContext, R.drawable.ic_shortcut_messages)
+        val icon = personIcon ?: NotificationAvatarFactory.createAdaptiveFallbackIcon(appContext, cleanName)
         val person = Person.Builder()
             .setName(cleanName)
             .setIcon(icon)
@@ -134,12 +135,17 @@ internal object ConversationShortcutManager {
     }
 
     private fun pruneOldConversationShortcuts(context: Context, keepId: String) {
-        val convShortcuts = ShortcutManagerCompat.getDynamicShortcuts(context)
+        val allDynamic = ShortcutManagerCompat.getDynamicShortcuts(context)
+        val maxTotal = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtLeast(1)
+        val otherDynamic = allDynamic.count { !it.id.startsWith(CONVERSATION_SHORTCUT_PREFIX) }
+        val availableForConv = (maxTotal - otherDynamic - 3).coerceAtLeast(1)
+        val limit = minOf(MAX_CONVERSATION_SHORTCUTS, availableForConv)
+        val convShortcuts = allDynamic
             .filter { it.id.startsWith(CONVERSATION_SHORTCUT_PREFIX) && it.id != keepId }
-        if (convShortcuts.size >= MAX_CONVERSATION_SHORTCUTS) {
+        if (convShortcuts.size >= limit) {
             val overflow = convShortcuts
                 .sortedBy { it.lastChangedTimestamp }
-                .take(convShortcuts.size - MAX_CONVERSATION_SHORTCUTS + 1)
+                .take(convShortcuts.size - limit + 1)
                 .map { it.id }
             if (overflow.isNotEmpty()) {
                 ShortcutManagerCompat.removeDynamicShortcuts(context, overflow)

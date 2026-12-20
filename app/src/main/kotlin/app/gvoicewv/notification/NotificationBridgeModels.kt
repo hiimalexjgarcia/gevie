@@ -19,6 +19,7 @@ sealed interface BridgeIncomingAction {
         val category: NotificationCategory,
         val isMissedCall: Boolean = false,
         val phoneNumber: String? = null,
+        val iconUrl: String? = null,
     ) : BridgeIncomingAction
 
     data class CloseNotification(
@@ -28,6 +29,11 @@ sealed interface BridgeIncomingAction {
 
     data class RequestPermission(
         val requestId: String,
+    ) : BridgeIncomingAction
+
+    data class ResolvedNotificationUrl(
+        val requestId: String,
+        val url: String?,
     ) : BridgeIncomingAction
 }
 
@@ -41,6 +47,7 @@ object NotificationBridgeParser {
     private const val MAX_TITLE_LENGTH = 200
     private const val MAX_BODY_LENGTH = 1000
     private const val MAX_REQUEST_ID_LENGTH = 100
+    private const val MAX_URL_LENGTH = 2048
 
     fun parse(rawJson: String): BridgeIncomingAction? {
         if (rawJson.isBlank() || rawJson.length > MAX_PAYLOAD_LENGTH) return null
@@ -60,6 +67,9 @@ object NotificationBridgeParser {
                 val category = classifyCategory(title, body, requireInteraction)
                 val missedCall = isMissedCall(title, body, requireInteraction)
                 val phoneNumber = extractPhoneNumber(title, body)
+                val iconUrl = BubbleAvatarPolicy.normalizeAvatarUrl(
+                    (fields["iconUrl"] as? String)?.take(MAX_URL_LENGTH),
+                )
 
                 BridgeIncomingAction.ShowNotification(
                     notifKey = notifKey,
@@ -70,6 +80,7 @@ object NotificationBridgeParser {
                     category = category,
                     isMissedCall = missedCall,
                     phoneNumber = phoneNumber,
+                    iconUrl = iconUrl,
                 )
             }
 
@@ -91,6 +102,16 @@ object NotificationBridgeParser {
                 val requestId = (fields["requestId"] as? String)?.trim().orEmpty().take(MAX_REQUEST_ID_LENGTH)
                 if (requestId.isBlank()) return null
                 BridgeIncomingAction.RequestPermission(requestId = requestId)
+            }
+
+            "resolved_url" -> {
+                val requestId = (fields["requestId"] as? String)?.trim().orEmpty().take(MAX_REQUEST_ID_LENGTH)
+                if (requestId.isBlank()) return null
+                val url = (fields["url"] as? String)?.trim()?.take(MAX_URL_LENGTH)?.takeIf { it.isNotEmpty() }
+                BridgeIncomingAction.ResolvedNotificationUrl(
+                    requestId = requestId,
+                    url = url,
+                )
             }
 
             else -> null
