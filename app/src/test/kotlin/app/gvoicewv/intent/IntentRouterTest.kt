@@ -2,8 +2,11 @@ package app.gvoicewv.intent
 
 import android.content.Intent
 import app.gvoicewv.web.OriginPolicy
+import app.gvoicewv.web.isWebPageActive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IntentRouterTest {
@@ -168,5 +171,93 @@ class IntentRouterTest {
             InboundRoute.OpenSection("https://voice.google.com/u/0/messages"),
             IntentRouter.route(IntentRouter.ACTION_SHORTCUT_NEW_MESSAGE, null, null),
         )
+    }
+
+    @Test
+    fun `shouldLoadDefaultRoute skips reload when page is already active`() {
+        assertFalse(IntentRouter.shouldLoadDefaultRoute(hasActivePage = true))
+        assertTrue(IntentRouter.shouldLoadDefaultRoute(hasActivePage = false))
+    }
+
+    @Test
+    fun `shouldConsumeInboundIntent rejects already handled or history intents`() {
+        assertTrue(IntentRouter.shouldConsumeInboundIntent(alreadyHandled = false, launchedFromHistory = false))
+        assertFalse(IntentRouter.shouldConsumeInboundIntent(alreadyHandled = true, launchedFromHistory = false))
+        assertFalse(IntentRouter.shouldConsumeInboundIntent(alreadyHandled = false, launchedFromHistory = true))
+        assertFalse(IntentRouter.shouldConsumeInboundIntent(alreadyHandled = true, launchedFromHistory = true))
+    }
+
+    @Test
+    fun `shouldDispatchLaunchIntent handles explicit targets default cold starts and replays`() {
+        // Fresh explicit action or explicit account target dispatches even when a page is active.
+        assertTrue(
+            IntentRouter.shouldDispatchLaunchIntent(
+                alreadyHandled = false,
+                launchedFromHistory = false,
+                hasExplicitAction = true,
+                hasExplicitAccount = false,
+                hasActivePage = true,
+            ),
+        )
+        assertTrue(
+            IntentRouter.shouldDispatchLaunchIntent(
+                alreadyHandled = false,
+                launchedFromHistory = false,
+                hasExplicitAction = false,
+                hasExplicitAccount = true,
+                hasActivePage = true,
+            ),
+        )
+
+        // Fresh default launch avoids redundant load when active, loads when blank.
+        assertFalse(
+            IntentRouter.shouldDispatchLaunchIntent(
+                alreadyHandled = false,
+                launchedFromHistory = false,
+                hasExplicitAction = false,
+                hasExplicitAccount = false,
+                hasActivePage = true,
+            ),
+        )
+        assertTrue(
+            IntentRouter.shouldDispatchLaunchIntent(
+                alreadyHandled = false,
+                launchedFromHistory = false,
+                hasExplicitAction = false,
+                hasExplicitAccount = false,
+                hasActivePage = false,
+            ),
+        )
+
+        // Already-handled or history-launched intents never replay even with explicit extras.
+        assertFalse(
+            IntentRouter.shouldDispatchLaunchIntent(
+                alreadyHandled = true,
+                launchedFromHistory = false,
+                hasExplicitAction = true,
+                hasExplicitAccount = true,
+                hasActivePage = false,
+            ),
+        )
+        assertFalse(
+            IntentRouter.shouldDispatchLaunchIntent(
+                alreadyHandled = false,
+                launchedFromHistory = true,
+                hasExplicitAction = true,
+                hasExplicitAccount = true,
+                hasActivePage = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `isWebPageActive reflects destroyed in-flight and committed page states`() {
+        assertFalse(isWebPageActive(isDestroyed = true, hasRequestedLoad = true, currentUrl = "https://voice.google.com/u/0/messages"))
+        assertFalse(isWebPageActive(isDestroyed = false, hasRequestedLoad = false, currentUrl = null))
+        assertFalse(isWebPageActive(isDestroyed = false, hasRequestedLoad = false, currentUrl = "   "))
+        assertFalse(isWebPageActive(isDestroyed = false, hasRequestedLoad = false, currentUrl = "about:blank"))
+        assertFalse(isWebPageActive(isDestroyed = false, hasRequestedLoad = false, currentUrl = "ABOUT:BLANK"))
+        assertTrue(isWebPageActive(isDestroyed = false, hasRequestedLoad = true, currentUrl = null))
+        assertTrue(isWebPageActive(isDestroyed = false, hasRequestedLoad = false, currentUrl = "https://voice.google.com/u/0/messages"))
     }
 }

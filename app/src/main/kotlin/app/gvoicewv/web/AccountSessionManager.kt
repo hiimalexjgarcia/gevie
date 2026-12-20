@@ -85,7 +85,7 @@ internal class AccountSessionManager(private val appContext: Context) {
     }
 
     private fun loadIfBlank(engine: SystemWebViewEngine) {
-        if (engine.webView.url.isNullOrBlank()) {
+        if (!engine.hasActivePage()) {
             engine.loadUrl(OriginPolicy.VOICE_HOME_URL)
         }
     }
@@ -156,6 +156,7 @@ internal class AccountSessionManager(private val appContext: Context) {
         for (wrapper in wrappers.values) {
             wrapper.baseContext = appContext
         }
+        this.activity = null
         callbacks = null
         if (keepAliveInBackground) {
             for (engine in engines.values) {
