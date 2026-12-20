@@ -136,6 +136,11 @@ internal object NotificationBuilders {
         shortcutId: String,
         bubblesEnabled: Boolean,
         onlyAlertOnce: Boolean = false,
+        bubbleIcon: IconCompat? = null,
+        rawSenderTitle: String = senderName,
+        phoneNumber: String? = null,
+        messageSnippet: String = "",
+        conversationUrl: String? = null,
     ): Notification {
         val openPendingIntent = openNotificationPendingIntent(
             context = context,
@@ -144,8 +149,9 @@ internal object NotificationBuilders {
             category = NotificationCategory.MESSAGES,
             accountId = accountId,
         )
-        val resolvedSenderIcon = senderIcon
-            ?: IconCompat.createWithResource(context, R.drawable.ic_shortcut_messages)
+        val resolvedBubbleIcon = bubbleIcon
+            ?: NotificationAvatarFactory.createAdaptiveFallbackIcon(context, senderName)
+        val resolvedSenderIcon = senderIcon ?: resolvedBubbleIcon
 
         val meUser = Person.Builder()
             .setName(accountLabel?.trim().takeUnless { it.isNullOrEmpty() }
@@ -250,28 +256,40 @@ internal object NotificationBuilders {
             .addAction(markReadAction)
 
         if (bubblesEnabled) {
-            val bubbleMeta = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                NotificationCompat.BubbleMetadata.Builder(shortcutId)
-                    .setDesiredHeight(600)
-                    .build()
-            } else {
-                val bubbleIntent = Intent(context, BubbleActivity::class.java).apply {
-                    data = "gvoicewv://bubble/${Uri.encode(tag)}".toUri()
-                    putExtra(NotificationHelper.EXTRA_NOTIF_KEY, notifKey)
-                    putExtra(NotificationHelper.EXTRA_NOTIF_TAG, tag)
-                    putExtra(NotificationHelper.EXTRA_NOTIF_ACCOUNT, accountId)
-                    putExtra(BubbleActivity.EXTRA_CONVERSATION_TITLE, senderName)
+            val bubbleIntent = Intent(context, BubbleActivity::class.java).apply {
+                data = "gvoicewv://bubble/${Uri.encode(tag)}".toUri()
+                putExtra(NotificationHelper.EXTRA_NOTIF_KEY, notifKey)
+                putExtra(NotificationHelper.EXTRA_NOTIF_TAG, tag)
+                putExtra(NotificationHelper.EXTRA_NOTIF_ACCOUNT, accountId)
+                putExtra(BubbleActivity.EXTRA_CONVERSATION_TITLE, senderName)
+                putExtra(BubbleActivity.EXTRA_RAW_SENDER_TITLE, rawSenderTitle)
+                if (!phoneNumber.isNullOrBlank()) {
+                    putExtra(BubbleActivity.EXTRA_PHONE_NUMBER, phoneNumber)
                 }
-                val bubblePendingIntent = PendingIntent.getActivity(
-                    context,
-                    ("bubble:$accountId:$tag").hashCode(),
-                    bubbleIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-                )
-                NotificationCompat.BubbleMetadata.Builder(bubblePendingIntent, resolvedSenderIcon)
-                    .setDesiredHeight(600)
-                    .build()
+                if (messageSnippet.isNotBlank()) {
+                    putExtra(BubbleActivity.EXTRA_MESSAGE_SNIPPET, messageSnippet)
+                }
+                if (!conversationUrl.isNullOrBlank()) {
+                    putExtra(BubbleActivity.EXTRA_CONVERSATION_URL, conversationUrl)
+                }
             }
+            val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            val bubblePendingIntent = PendingIntent.getActivity(
+                context,
+                ("bubble:$accountId:$tag").hashCode(),
+                bubbleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+            )
+            val bubbleMeta = NotificationCompat.BubbleMetadata.Builder(
+                bubblePendingIntent,
+                resolvedBubbleIcon,
+            )
+                .setDesiredHeight(600)
+                .build()
             builder.setBubbleMetadata(bubbleMeta)
         }
 

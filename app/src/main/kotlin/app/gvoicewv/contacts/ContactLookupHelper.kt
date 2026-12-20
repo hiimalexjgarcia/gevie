@@ -3,35 +3,33 @@ package app.gvoicewv.contacts
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.Rect
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import app.gvoicewv.call.extractDialablePhoneNumber
+import app.gvoicewv.notification.BubbleAvatarPolicy
+import app.gvoicewv.notification.NotificationAvatarFactory
+import java.util.Locale
 
 data class EnrichedContact(
     val displayName: String,
     val phoneNumber: String?,
     val icon: IconCompat?,
+    val adaptiveIcon: IconCompat? = null,
 )
 
 /**
- * Queries Android [ContactsContract.PhoneLookup] (when `READ_CONTACTS` is granted and enabled by
- * the user) to resolve local display names and circular avatars for phone numbers surfaced by
- * web notifications. Results are cached briefly in memory to avoid repeat queries.
+ * Queries Android [ContactsContract.PhoneLookup] (with a fallback display-name query against
+ * [ContactsContract.Contacts]) when `READ_CONTACTS` is granted and enabled by the user to resolve
+ * local display names, circular notification avatars, and adaptive bubble avatars. Results are
+ * cached briefly in memory to avoid repeat queries.
  */
 internal object ContactLookupHelper {
 
     private const val MAX_CACHE_ENTRIES = 100
     private const val CACHE_TTL_MS = 10L * 60L * 1000L
-    private const val AVATAR_SIZE_PX = 128
 
     private data class CacheEntry(
         val contact: EnrichedContact?,
@@ -62,18 +60,36 @@ internal object ContactLookupHelper {
         body: String,
     ): EnrichedContact? {
         if (!enabled || !hasReadContactsPermission(context)) return null
-        val number = extractDialablePhoneNumber(title, body) ?: return null
+        val appContext = context.applicationContext
+        val number = extractDialablePhoneNumber(title, body)
+        if (number != null) {
+            val phoneMatch = lookupCached("phone:$number") {
+                queryPhoneLookup(appContext, number)
+            }
+            if (phoneMatch != null) return phoneMatch
+        }
+
+        val cleanName = BubbleAvatarPolicy.sanitizeContactName(title)
+        if (BubbleAvatarPolicy.isLookupableContactName(cleanName)) {
+            return lookupCached("name:${cleanName.lowercase(Locale.ROOT)}") {
+                queryDisplayNameLookup(appContext, cleanName)
+            }
+        }
+        return null
+    }
+
+    private inline fun lookupCached(cacheKey: String, query: () -> EnrichedContact?): EnrichedContact? {
         val now = System.currentTimeMillis()
         synchronized(cache) {
-            val existing = cache[number]
+            val existing = cache[cacheKey]
             if (existing != null && now - existing.cachedAtMs < CACHE_TTL_MS) {
                 return existing.contact
             }
         }
 
-        val resolved = queryPhoneLookup(context.applicationContext, number)
+        val resolved = query()
         synchronized(cache) {
-            cache[number] = CacheEntry(contact = resolved, cachedAtMs = now)
+            cache[cacheKey] = CacheEntry(contact = resolved, cachedAtMs = now)
         }
         return resolved
     }
@@ -85,70 +101,150 @@ internal object ContactLookupHelper {
                 Uri.encode(phoneNumber),
             )
             val projection = arrayOf(
+                ContactsContract.PhoneLookup._ID,
+                ContactsContract.PhoneLookup.LOOKUP_KEY,
                 ContactsContract.PhoneLookup.DISPLAY_NAME,
                 ContactsContract.PhoneLookup.PHOTO_URI,
+                ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
                 ContactsContract.PhoneLookup.NUMBER,
             )
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 if (!cursor.moveToFirst()) return null
+                val idIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup._ID)
+                val lookupKeyIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.LOOKUP_KEY)
                 val nameIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.DISPLAY_NAME)
                 val photoIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.PHOTO_URI)
+                val thumbIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI)
                 val numIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.NUMBER)
 
                 val displayName = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
                 if (displayName.isEmpty()) return null
+                val contactId = if (idIdx >= 0 && !cursor.isNull(idIdx)) cursor.getLong(idIdx) else -1L
+                val lookupKey = if (lookupKeyIdx >= 0) cursor.getString(lookupKeyIdx) else null
+                val contactLookupUri = if (contactId >= 0L && !lookupKey.isNullOrBlank()) {
+                    ContactsContract.Contacts.getLookupUri(contactId, lookupKey)
+                } else {
+                    null
+                }
                 val photoUri = if (photoIdx >= 0) cursor.getString(photoIdx) else null
+                val photoThumbnailUri = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
                 val resolvedNumber = if (numIdx >= 0) {
                     cursor.getString(numIdx)?.trim().takeUnless { it.isNullOrEmpty() } ?: phoneNumber
                 } else {
                     phoneNumber
                 }
-                val icon = loadCircularAvatar(context, photoUri)
+                val icons = loadContactAvatarIcons(
+                    context = context,
+                    contactLookupUri = contactLookupUri,
+                    photoUriString = photoUri,
+                    photoThumbnailUriString = photoThumbnailUri,
+                )
                 EnrichedContact(
                     displayName = displayName,
                     phoneNumber = resolvedNumber,
-                    icon = icon,
+                    icon = icons?.circular,
+                    adaptiveIcon = icons?.adaptive,
                 )
             }
         }.getOrNull()
 
-    private fun loadCircularAvatar(context: Context, photoUriString: String?): IconCompat? {
-        if (photoUriString.isNullOrBlank()) return null
-        return runCatching {
-            val uri = Uri.parse(photoUriString)
-            val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
-            } ?: return null
-            val circular = toCircularBitmap(bitmap)
-            if (circular !== bitmap) {
-                bitmap.recycle()
-            }
-            IconCompat.createWithBitmap(circular)
-        }.getOrNull()
-    }
+    private fun queryDisplayNameLookup(context: Context, cleanName: String): EnrichedContact? =
+        runCatching {
+            val projection = arrayOf(
+                ContactsContract.Contacts._ID,
+                ContactsContract.Contacts.LOOKUP_KEY,
+                ContactsContract.Contacts.DISPLAY_NAME,
+                ContactsContract.Contacts.PHOTO_URI,
+                ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
+            )
+            val selection = "${ContactsContract.Contacts.DISPLAY_NAME} = ? COLLATE NOCASE"
+            val selectionArgs = arrayOf(cleanName)
+            context.contentResolver.query(
+                ContactsContract.Contacts.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null,
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+                val lookupKeyIdx = cursor.getColumnIndex(ContactsContract.Contacts.LOOKUP_KEY)
+                val nameIdx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                val photoIdx = cursor.getColumnIndex(ContactsContract.Contacts.PHOTO_URI)
+                val thumbIdx = cursor.getColumnIndex(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI)
 
-    private fun toCircularBitmap(source: Bitmap): Bitmap {
-        val scaled = if (source.width != AVATAR_SIZE_PX || source.height != AVATAR_SIZE_PX) {
-            Bitmap.createScaledBitmap(source, AVATAR_SIZE_PX, AVATAR_SIZE_PX, true)
-        } else {
-            source
+                var bestDisplayName: String? = null
+                var bestLookupUri: Uri? = null
+                var bestPhotoUri: String? = null
+                var bestThumbUri: String? = null
+
+                while (cursor.moveToNext()) {
+                    val displayName = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
+                    if (displayName.isEmpty()) continue
+                    val contactId = if (idIdx >= 0 && !cursor.isNull(idIdx)) cursor.getLong(idIdx) else -1L
+                    val lookupKey = if (lookupKeyIdx >= 0) cursor.getString(lookupKeyIdx) else null
+                    val lookupUri = if (contactId >= 0L && !lookupKey.isNullOrBlank()) {
+                        ContactsContract.Contacts.getLookupUri(contactId, lookupKey)
+                    } else {
+                        null
+                    }
+                    val photoUri = if (photoIdx >= 0) cursor.getString(photoIdx) else null
+                    val thumbUri = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+                    val hasPhoto = !photoUri.isNullOrBlank() || !thumbUri.isNullOrBlank()
+
+                    if (bestDisplayName == null || (hasPhoto && bestPhotoUri.isNullOrBlank() && bestThumbUri.isNullOrBlank())) {
+                        bestDisplayName = displayName
+                        bestLookupUri = lookupUri
+                        bestPhotoUri = photoUri
+                        bestThumbUri = thumbUri
+                        if (hasPhoto) break
+                    }
+                }
+
+                val resolvedName = bestDisplayName ?: return null
+                val icons = loadContactAvatarIcons(
+                    context = context,
+                    contactLookupUri = bestLookupUri,
+                    photoUriString = bestPhotoUri,
+                    photoThumbnailUriString = bestThumbUri,
+                )
+                EnrichedContact(
+                    displayName = resolvedName,
+                    phoneNumber = null,
+                    icon = icons?.circular,
+                    adaptiveIcon = icons?.adaptive,
+                )
+            }
+        }.getOrNull()
+
+    private fun loadContactAvatarIcons(
+        context: Context,
+        contactLookupUri: Uri?,
+        photoUriString: String?,
+        photoThumbnailUriString: String?,
+    ): NotificationAvatarFactory.AvatarIcons? {
+        val resolver = context.contentResolver
+        val bitmap = sequence {
+            if (contactLookupUri != null) {
+                yield(
+                    runCatching {
+                        ContactsContract.Contacts.openContactPhotoInputStream(resolver, contactLookupUri, true)
+                    }.getOrNull(),
+                )
+            }
+            if (!photoUriString.isNullOrBlank()) {
+                yield(runCatching { resolver.openInputStream(Uri.parse(photoUriString)) }.getOrNull())
+            }
+            if (!photoThumbnailUriString.isNullOrBlank()) {
+                yield(runCatching { resolver.openInputStream(Uri.parse(photoThumbnailUriString)) }.getOrNull())
+            }
+        }.firstNotNullOfOrNull { stream ->
+            stream?.use { BitmapFactory.decodeStream(it) }
+        } ?: return null
+
+        return try {
+            NotificationAvatarFactory.createFromBitmap(bitmap)
+        } finally {
+            bitmap.recycle()
         }
-        val output = Bitmap.createBitmap(AVATAR_SIZE_PX, AVATAR_SIZE_PX, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val rect = Rect(0, 0, AVATAR_SIZE_PX, AVATAR_SIZE_PX)
-        canvas.drawARGB(0, 0, 0, 0)
-        canvas.drawCircle(
-            AVATAR_SIZE_PX / 2f,
-            AVATAR_SIZE_PX / 2f,
-            AVATAR_SIZE_PX / 2f,
-            paint,
-        )
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-        canvas.drawBitmap(scaled, rect, rect, paint)
-        if (scaled !== source) {
-            scaled.recycle()
-        }
-        return output
     }
 }

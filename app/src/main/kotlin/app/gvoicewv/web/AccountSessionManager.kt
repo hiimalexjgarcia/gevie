@@ -62,6 +62,28 @@ internal class AccountSessionManager(private val appContext: Context) {
     fun existingEngine(accountId: String?): SystemWebViewEngine? =
         if (accountId != null) engines[accountId] else engines[activeId]
 
+    fun isAccountForeground(accountId: String?): Boolean =
+        activity != null &&
+            (accountId == null || accountId == activeId) &&
+            (engines[activeId]?.isForeground() == true)
+
+    fun resolveNotificationConversationUrl(
+        accountId: String?,
+        notifKey: String?,
+        onResult: (String?) -> Unit,
+    ) {
+        if (isAccountForeground(accountId)) {
+            onResult(null)
+            return
+        }
+        val engine = existingEngine(accountId)
+        if (engine == null) {
+            onResult(null)
+            return
+        }
+        engine.resolveNotificationConversationUrl(notifKey, onResult)
+    }
+
     /** Switches the active account, creating and loading its engine on first use. */
     fun switchTo(accountId: String): SystemWebViewEngine {
         val previousId = activeId

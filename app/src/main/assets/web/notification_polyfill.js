@@ -213,6 +213,333 @@
     }
   };
 
+  function stripBidiChars(s) {
+    return String(s || '').replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+  }
+
+  function normalizeContactText(s) {
+    var cleaned = stripBidiChars(s).trim().replace(/\s+/g, ' ');
+    var lower = cleaned.toLowerCase();
+    var prefixes = [
+      'new text message from ',
+      'message from ',
+      'voicemail from ',
+      'call from ',
+      'missed call from ',
+    ];
+    for (var i = 0; i < prefixes.length; i++) {
+      if (lower.indexOf(prefixes[i]) === 0) {
+        cleaned = cleaned.substring(prefixes[i].length).trim();
+        break;
+      }
+    }
+    return cleaned.replace(/:+$/, '').trim().toLowerCase();
+  }
+
+  function digitsOnly(s) {
+    return String(s || '').replace(/\D+/g, '');
+  }
+
+  function lastTenDigits(s) {
+    var d = digitsOnly(s);
+    if (d.length < 7) return '';
+    return d.length > 10 ? d.substring(d.length - 10) : d;
+  }
+
+  function normalizeCandidateAvatarUrl(raw) {
+    var trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    var withScheme = trimmed.indexOf('//') === 0 ? 'https:' + trimmed : trimmed;
+    if (withScheme.length > 2048) return '';
+    if (!/^https:\/\//i.test(withScheme)) return '';
+    try {
+      var parsed = new URL(withScheme);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return '';
+      var host = String(parsed.hostname || '').toLowerCase();
+      var allowedHost =
+        host.slice(-22) === '.googleusercontent.com' ||
+        host.slice(-10) === '.ggpht.com' ||
+        host === 'contacts.google.com';
+      if (!allowedHost) return '';
+      var pathAndQuery = (parsed.pathname + parsed.search).toLowerCase();
+      var rejected = [
+        'default-user',
+        'silhouette',
+        'no_photo',
+        'avatar_anonymous',
+        'voice_logo',
+        '/images/branding/',
+      ];
+      for (var i = 0; i < rejected.length; i++) {
+        if (pathAndQuery.indexOf(rejected[i]) >= 0) return '';
+      }
+      return withScheme;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function extractValidImgUrl(container) {
+    if (!container || typeof container.querySelectorAll !== 'function') return '';
+    var imgs = container.querySelectorAll('gv-avatar img, img');
+    for (var i = 0; i < imgs.length; i++) {
+      var candidate = normalizeCandidateAvatarUrl(imgs[i].currentSrc || imgs[i].src || '');
+      if (candidate) return candidate;
+    }
+    return '';
+  }
+
+  function findAvatarUrlForSender(rawTitle, fallbackIcon) {
+    var cleanTitle = normalizeContactText(rawTitle);
+    var phoneTail = lastTenDigits(rawTitle);
+    try {
+      var rows = document.querySelectorAll('gv-thread-item');
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var rowText = normalizeContactText(row.textContent || '');
+        var rowDigits = digitsOnly(rowText);
+        var matched =
+          (cleanTitle.length >= 2 && rowText.indexOf(cleanTitle) >= 0) ||
+          (phoneTail && rowDigits.indexOf(phoneTail) >= 0);
+        if (matched) {
+          var rowUrl = extractValidImgUrl(row);
+          if (rowUrl) return rowUrl;
+        }
+      }
+      var detailPanes = document.querySelectorAll('gv-thread-details, gv-conversation-header');
+      for (var j = 0; j < detailPanes.length; j++) {
+        var pane = detailPanes[j];
+        var paneText = normalizeContactText(pane.textContent || '');
+        var paneDigits = digitsOnly(paneText);
+        var paneMatch =
+          (cleanTitle.length >= 2 && paneText.indexOf(cleanTitle) >= 0) ||
+          (phoneTail && paneDigits.indexOf(phoneTail) >= 0);
+        if (paneMatch) {
+          var paneUrl = extractValidImgUrl(pane);
+          if (paneUrl) return paneUrl;
+        }
+      }
+    } catch (_) {}
+    return normalizeCandidateAvatarUrl(fallbackIcon);
+  }
+
+  function isConversationUrl(u) {
+    return /\/messages\b/i.test(u) && /[?&]itemId=[^&#]+/i.test(u);
+  }
+
+  function addUnique(list, value) {
+    if (!value) return;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] === value) return;
+    }
+    list.push(value);
+  }
+
+  window.__gvoiceWvResolveNotificationUrl = function (requestId, notifKey) {
+    if (!requestId) return false;
+    var instance = notifKey ? activeMap[notifKey] : null;
+    if (!instance) {
+      postToBridge({
+        type: 'resolved_url',
+        requestId: String(requestId),
+        url: '',
+      });
+      return false;
+    }
+    delete activeMap[notifKey];
+    var beforeUrl = window.location.href || '';
+    var normTitle = normalizeContactText(instance.title || '');
+    var phoneTail = lastTenDigits(instance.title || '');
+    instance.__gvwvSuppressBridgeClose = true;
+    try {
+      instance.dispatchEvent(createSimpleEvent('click'));
+    } catch (_) {}
+
+    var startedAt = Date.now();
+    var finished = false;
+    var pollTimer = null;
+
+    function finish(url) {
+      if (finished) return;
+      finished = true;
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      postToBridge({
+        type: 'resolved_url',
+        requestId: String(requestId),
+        url: url || '',
+      });
+    }
+
+    pollTimer = setInterval(function () {
+      var current = window.location.href || '';
+      if (current !== beforeUrl && isConversationUrl(current)) {
+        finish(current);
+        return;
+      }
+      var elapsed = Date.now() - startedAt;
+      if (elapsed >= 450 && current === beforeUrl && isConversationUrl(current)) {
+        try {
+          var pane = document.querySelector('gv-thread-details, gv-conversation-header, [role="main"]');
+          if (pane) {
+            var paneText = normalizeContactText(pane.textContent || '');
+            var paneDigits = digitsOnly(paneText);
+            if (
+              (normTitle.length >= 2 && paneText.indexOf(normTitle) >= 0) ||
+              (phoneTail && paneDigits.indexOf(phoneTail) >= 0)
+            ) {
+              finish(current);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+      if (elapsed >= 1200) {
+        finish('');
+      }
+    }, 30);
+
+    return true;
+  };
+
+  var openConvCleanup = null;
+
+  window.__gvoiceWvOpenConversation = function (title, rawTitle, phoneNumber, snippet) {
+    if (openConvCleanup) {
+      openConvCleanup();
+      openConvCleanup = null;
+    }
+    if (/[?&]itemId=[^&#]+/i.test(window.location.search || '')) {
+      return true;
+    }
+
+    var nameCandidates = [];
+    var normRaw = normalizeContactText(rawTitle);
+    var normTitle = normalizeContactText(title);
+    if (normRaw.length >= 2) addUnique(nameCandidates, normRaw);
+    if (normTitle.length >= 2) addUnique(nameCandidates, normTitle);
+
+    var phoneCandidates = [];
+    addUnique(phoneCandidates, lastTenDigits(phoneNumber));
+    addUnique(phoneCandidates, lastTenDigits(rawTitle));
+    addUnique(phoneCandidates, lastTenDigits(title));
+
+    var shortCodeCandidates = [];
+    var titlePair = [rawTitle, title];
+    for (var t = 0; t < titlePair.length; t++) {
+      var stripped = stripBidiChars(titlePair[t]).trim();
+      if (stripped && !/[a-z]/i.test(stripped)) {
+        var scDigits = digitsOnly(stripped);
+        if (scDigits.length >= 4 && scDigits.length <= 6) {
+          addUnique(shortCodeCandidates, scDigits);
+        }
+      }
+    }
+
+    var normSnippet = normalizeContactText(snippet).substring(0, 40).trim();
+    var hasSnippet = normSnippet.length >= 2;
+    var clicks = 0;
+    var lastClickAt = 0;
+    var startedAt = Date.now();
+    var observer = null;
+    var timer = null;
+
+    function stopWatcher() {
+      if (observer) {
+        try { observer.disconnect(); } catch (_) {}
+        observer = null;
+      }
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+      if (openConvCleanup === stopWatcher) {
+        openConvCleanup = null;
+      }
+    }
+    openConvCleanup = stopWatcher;
+
+    function attemptOpen() {
+      if (/[?&]itemId=[^&#]+/i.test(window.location.search || '')) {
+        stopWatcher();
+        return;
+      }
+      var now = Date.now();
+      if (now - startedAt >= 8000 || clicks >= 3) {
+        stopWatcher();
+        return;
+      }
+      if (clicks > 0 && now - lastClickAt < 700) {
+        return;
+      }
+      var rows = document.querySelectorAll('gv-thread-item');
+      var bestRow = null;
+      var bestScore = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var headerEl = row.querySelector('.participants, .name, [gv-test-id*="name" i], gv-annotation');
+        var fullText = normalizeContactText(row.textContent || '');
+        var headerText = headerEl ? normalizeContactText(headerEl.textContent || '') : fullText;
+        var rowDigits = digitsOnly(fullText);
+        var score = 0;
+
+        for (var n = 0; n < nameCandidates.length; n++) {
+          if (headerText.indexOf(nameCandidates[n]) >= 0) {
+            score += 10;
+            break;
+          }
+        }
+        for (var p = 0; p < phoneCandidates.length; p++) {
+          if (rowDigits.indexOf(phoneCandidates[p]) >= 0) {
+            score += 10;
+            break;
+          }
+        }
+        for (var s = 0; s < shortCodeCandidates.length; s++) {
+          var scRe = new RegExp('(?:^|\\D)' + shortCodeCandidates[s] + '(?:\\D|$)');
+          if (scRe.test(headerText)) {
+            score += 8;
+            break;
+          }
+        }
+        if (score >= 8) {
+          if (hasSnippet && fullText.indexOf(normSnippet) >= 0) {
+            score += 5;
+          }
+          if (row.querySelector('[aria-label*="unread" i], .unread') || (row.classList && row.classList.contains('unread'))) {
+            score += 2;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestRow = row;
+          }
+        }
+      }
+
+      if (bestRow && bestScore >= 8) {
+        var clickTarget =
+          clicks >= 2
+            ? bestRow
+            : bestRow.querySelector('[gv-test-id="thread-item"], [role="listitem"], [role="button"], .container, a, button') || bestRow;
+        clicks++;
+        lastClickAt = now;
+        try {
+          clickTarget.click();
+        } catch (_) {}
+      }
+    }
+
+    if (typeof MutationObserver === 'function' && document.documentElement) {
+      observer = new MutationObserver(attemptOpen);
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+    }
+    timer = setInterval(attemptOpen, 250);
+    attemptOpen();
+    return true;
+  };
+
   window.__gvoiceWvMarkNotificationRead = function (notifKey) {
     return window.__gvoiceWvDispatchNotificationClick(notifKey);
   };
@@ -449,6 +776,7 @@
     self.tag = resolvedTag;
     self.requireInteraction = !!opts.requireInteraction;
     self.silent = !!opts.silent;
+    self.__gvwvSuppressBridgeClose = false;
 
     function defineHandlerProp(propName) {
       Object.defineProperty(self, propName, {
@@ -523,11 +851,13 @@
 
     self.close = function () {
       delete activeMap[notifKey];
-      postToBridge({
-        type: 'close',
-        notifKey: notifKey,
-        tag: resolvedTag,
-      });
+      if (!self.__gvwvSuppressBridgeClose) {
+        postToBridge({
+          type: 'close',
+          notifKey: notifKey,
+          tag: resolvedTag,
+        });
+      }
       self.dispatchEvent(createSimpleEvent('close'));
     };
 
@@ -545,6 +875,7 @@
       body: self.body,
       tag: resolvedTag,
       requireInteraction: self.requireInteraction,
+      iconUrl: findAvatarUrlForSender(self.title, self.icon) || '',
     });
   }
 

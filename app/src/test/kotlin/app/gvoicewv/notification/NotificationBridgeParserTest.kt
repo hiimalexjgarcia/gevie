@@ -63,6 +63,34 @@ class NotificationBridgeParserTest {
     }
 
     @Test
+    fun `parse show validates allowed iconUrl and drops disallowed ones`() {
+        val allowedRaw = """{"type":"show","notifKey":"gv-n-10","title":"Alice","body":"Hi","tag":"gv:msg_10","iconUrl":"//lh3.googleusercontent.com/a/realphoto=s96-c"}"""
+        val allowed = NotificationBridgeParser.parse(allowedRaw) as BridgeIncomingAction.ShowNotification
+        assertEquals("https://lh3.googleusercontent.com/a/realphoto=s96-c", allowed.iconUrl)
+
+        val disallowedRaw = """{"type":"show","notifKey":"gv-n-11","title":"Alice","body":"Hi","tag":"gv:msg_11","iconUrl":"https://lh3.googleusercontent.com/default-user"}"""
+        val disallowed = NotificationBridgeParser.parse(disallowedRaw) as BridgeIncomingAction.ShowNotification
+        assertNull(disallowed.iconUrl)
+    }
+
+    @Test
+    fun `parse resolved_url handles valid blank and missing requestId`() {
+        val valid = NotificationBridgeParser.parse(
+            """{"type":"resolved_url","requestId":"resolve-1","url":"https://voice.google.com/u/0/messages?itemId=t.%2B15551234567"}""",
+        ) as BridgeIncomingAction.ResolvedNotificationUrl
+        assertEquals("resolve-1", valid.requestId)
+        assertEquals("https://voice.google.com/u/0/messages?itemId=t.%2B15551234567", valid.url)
+
+        val blankUrl = NotificationBridgeParser.parse(
+            """{"type":"resolved_url","requestId":"resolve-2","url":"   "}""",
+        ) as BridgeIncomingAction.ResolvedNotificationUrl
+        assertEquals("resolve-2", blankUrl.requestId)
+        assertNull(blankUrl.url)
+
+        assertNull(NotificationBridgeParser.parse("""{"type":"resolved_url","url":"https://voice.google.com/u/0/messages?itemId=1"}"""))
+    }
+
+    @Test
     fun `rejects invalid empty or oversized payloads`() {
         assertNull(NotificationBridgeParser.parse(""))
         assertNull(NotificationBridgeParser.parse("not json"))

@@ -163,10 +163,20 @@ object NotificationHelper {
             )
             val resolvedTitle = contact?.displayName?.takeIf { it.isNotBlank() } ?: action.title
             val resolvedPhone = contact?.phoneNumber ?: action.phoneNumber
+            val effectiveTag = if (action.category == NotificationCategory.MESSAGES) {
+                NotificationTags.messageConversationTag(
+                    rawTitle = action.title,
+                    resolvedTitle = resolvedTitle,
+                    phoneNumber = resolvedPhone,
+                    fallbackTag = action.tag,
+                )
+            } else {
+                action.tag
+            }
 
             RecentActivityStore.record(
                 context = appContext,
-                id = "${accountId.orEmpty()}:${action.tag}",
+                id = "${accountId.orEmpty()}:$effectiveTag",
                 accountId = accountId,
                 accountLabel = effectiveLabel,
                 category = action.category,
@@ -186,35 +196,60 @@ object NotificationHelper {
             postIfPermitted(
                 context = appContext,
                 id = WEB_NOTIFICATION_ID,
-                tag = NotificationTags.resolve(accountId, action.tag),
+                tag = NotificationTags.resolve(accountId, effectiveTag),
             ) {
                 if (action.category == NotificationCategory.MESSAGES) {
+                    val webAvatars = if (contact?.adaptiveIcon == null) {
+                        NotificationAvatarFactory.fetchWebAvatarIcons(action.iconUrl, accountId)
+                    } else {
+                        null
+                    }
+                    val senderIcon = contact?.icon ?: webAvatars?.circular
+                    val adaptiveBubbleIcon = contact?.adaptiveIcon
+                        ?: webAvatars?.adaptive
+                        ?: NotificationAvatarFactory.createAdaptiveFallbackIcon(appContext, resolvedTitle)
+                    BubbleConversationStore.registerWebTag(accountId, action.tag, effectiveTag)
+                    BubbleConversationStore.recordMetadata(
+                        accountId = accountId,
+                        tag = effectiveTag,
+                        rawTitle = action.title,
+                        displayName = resolvedTitle,
+                        phoneNumber = resolvedPhone,
+                        messageSnippet = action.body,
+                        senderIcon = senderIcon,
+                        adaptiveIcon = adaptiveBubbleIcon,
+                    )
                     val history = ConversationHistoryCache.recordIncoming(
                         accountId = accountId,
-                        conversationKey = action.tag,
+                        conversationKey = effectiveTag,
                         sender = resolvedTitle,
                         text = action.body.ifBlank { resolvedTitle },
                     )
                     val shortcutId = ConversationShortcutManager.pushConversationShortcut(
                         context = appContext,
                         accountId = accountId,
-                        conversationKey = action.tag,
+                        conversationKey = effectiveTag,
                         notifKey = action.notifKey,
                         displayName = resolvedTitle,
-                        personIcon = contact?.icon,
+                        personIcon = adaptiveBubbleIcon,
                     )
                     NotificationBuilders.buildMessageNotification(
                         context = appContext,
                         channelId = channelId,
                         notifKey = action.notifKey,
-                        tag = action.tag,
+                        tag = effectiveTag,
                         accountId = accountId,
                         accountLabel = effectiveLabel,
                         senderName = resolvedTitle,
-                        senderIcon = contact?.icon,
+                        senderIcon = senderIcon,
                         messages = history,
                         shortcutId = shortcutId,
                         bubblesEnabled = allowBubbles,
+                        bubbleIcon = adaptiveBubbleIcon,
+                        rawSenderTitle = action.title,
+                        phoneNumber = resolvedPhone,
+                        messageSnippet = action.body,
+                        conversationUrl = BubbleConversationStore.getUrlForTag(accountId, effectiveTag),
                     )
                 } else {
                     NotificationBuilders.buildAlertNotification(
@@ -247,6 +282,9 @@ object NotificationHelper {
         val channelId = NotificationChannels.accountChannelId(accountId, NotificationChannels.CHANNEL_MESSAGES)
         val shortcutId = ConversationShortcutManager.conversationShortcutId(accountId, tag)
         val label = accountLabelFor(accountId)
+        val cached = BubbleConversationStore.get(accountId, tag)
+        val fallbackBubbleIcon = cached?.adaptiveIcon
+            ?: NotificationAvatarFactory.createAdaptiveFallbackIcon(appContext, conversationTitle)
         postIfPermitted(
             context = appContext,
             id = WEB_NOTIFICATION_ID,
@@ -260,11 +298,16 @@ object NotificationHelper {
                 accountId = accountId,
                 accountLabel = label,
                 senderName = conversationTitle,
-                senderIcon = null,
+                senderIcon = cached?.senderIcon,
                 messages = history,
                 shortcutId = shortcutId,
                 bubblesEnabled = bubblesEnabled,
                 onlyAlertOnce = true,
+                bubbleIcon = fallbackBubbleIcon,
+                rawSenderTitle = cached?.rawTitle ?: conversationTitle,
+                phoneNumber = cached?.phoneNumber,
+                messageSnippet = cached?.messageSnippet.orEmpty(),
+                conversationUrl = cached?.conversationUrl,
             )
         }
     }
@@ -278,6 +321,7 @@ object NotificationHelper {
 
     fun cancelWebNotification(context: Context, tag: String?, accountId: String? = null) {
         if (!tag.isNullOrBlank()) {
+            BubbleConversationStore.clearActiveWebTags(accountId, tag)
             NotificationManagerCompat.from(context).cancel(
                 NotificationTags.resolve(accountId, tag),
                 WEB_NOTIFICATION_ID,
